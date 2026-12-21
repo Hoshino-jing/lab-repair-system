@@ -33,8 +33,27 @@ public class OrderController {
     private OrderService orderService;
     @Autowired
     private edu.gzit.campusbooklab.service.EnhanceService enhanceService;
+    @Autowired
+    private edu.gzit.campusbooklab.service.RepairAdviceService repairAdviceService;
+    @Autowired
+    private edu.gzit.campusbooklab.service.ReporterAssistantService reporterAssistantService;
+    @Autowired
+    private edu.gzit.campusbooklab.service.RepairSummaryService repairSummaryService;
 
     // ---------- 报修人员 ----------
+
+    /** 对话式报修助手：状态（AI 是否可用） */
+    @GetMapping("/api/reporter/assistant/status")
+    public ApiResult<Map<String, Object>> assistantStatus() {
+        return ApiResult.ok(reporterAssistantService.status());
+    }
+
+    /** 对话式报修助手：一轮对话 → 回复 + 预填表单草稿 + AI 故障定级理由 */
+    @PostMapping("/api/reporter/assistant/chat")
+    public ApiResult<Map<String, Object>> assistantChat(@AuthenticationPrincipal LoginUser me,
+                                                        @RequestBody edu.gzit.campusbooklab.dto.ReporterChatReq req) {
+        return ApiResult.ok(reporterAssistantService.chat(toUser(me), req));
+    }
 
     /** 提交报修（含设备合法性校验、重复报修拦截） */
     @PostMapping("/api/orders")
@@ -152,6 +171,19 @@ public class OrderController {
                                     @Validated @RequestBody edu.gzit.campusbooklab.dto.TransferReq req) {
         orderService.transfer(toUser(me), id, req);
         return ApiResult.ok();
+    }
+
+    /** AI 维修建议：结合设备档案与历史相似维修案例，给出可能原因、处理步骤与备件（仅工程师/管理员） */
+    @GetMapping("/api/orders/{id}/repair-advice")
+    public ApiResult<Map<String, Object>> repairAdvice(@AuthenticationPrincipal LoginUser me, @PathVariable Long id) {
+        return ApiResult.ok(repairAdviceService.advise(toUser(me), id));
+    }
+
+    /** 维修记录自动总结：口述/零散记录 → 故障根因 / 维修方案 / 更换配件 草稿（仅负责工程师/管理员） */
+    @PostMapping("/api/orders/{id}/repair-summary")
+    public ApiResult<Map<String, Object>> repairSummary(@AuthenticationPrincipal LoginUser me, @PathVariable Long id,
+                                                        @RequestBody edu.gzit.campusbooklab.dto.RepairSummaryReq req) {
+        return ApiResult.ok(repairSummaryService.summarize(toUser(me), id, req));
     }
 
     // ---------- 详情（登录即可访问，Service 层做数据权限校验） ----------

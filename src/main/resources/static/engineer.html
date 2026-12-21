@@ -110,7 +110,84 @@
     <order-detail-dialog v-model="detailVisible" :order-id="detailId"></order-detail-dialog>
 
     <!-- 维修记录提交 -->
-    <el-dialog v-model="repairVisible" title="填写维修记录（提交后等待报修人验收）" width="620px">
+    <el-dialog v-model="repairVisible" title="填写维修记录（提交后等待报修人验收）" width="660px" top="5vh">
+        <div class="advice-panel">
+            <div class="advice-head">
+                <div>
+                    <div class="advice-title">🤖 AI 维修建议</div>
+                    <div class="advice-meta">参考设备档案与历史相似维修工单生成，仅供排查参考，请以现场检查为准</div>
+                </div>
+                <el-button size="small" type="primary" plain :loading="adviceLoading" @click="loadAdvice">生成建议</el-button>
+            </div>
+            <template v-if="advice">
+                <el-alert v-if="advice.source === 'RULE'" type="warning" :closable="false" show-icon
+                          title="AI 服务暂不可用，当前为本地规则与历史案例匹配结果" style="margin-top:8px"></el-alert>
+                <div class="advice-summary">{{ advice.summary }}</div>
+                <div class="advice-section-title">可能原因</div>
+                <div v-for="(c, i) in advice.possibleCauses" :key="i" class="advice-cause">
+                    <span class="cause-tag" :class="c.likelihood === '高' ? 'high' : (c.likelihood === '中' ? 'mid' : '')">{{ c.likelihood }}</span>
+                    <span><b>{{ c.cause }}</b><span class="cause-reason" v-if="c.reason"> — {{ c.reason }}</span></span>
+                </div>
+                <div class="advice-section-title">处理步骤</div>
+                <ol class="advice-steps">
+                    <li v-for="(s, i) in advice.steps" :key="i">{{ s }}</li>
+                </ol>
+                <template v-if="advice.parts && advice.parts.length">
+                    <div class="advice-section-title">可能需要的备件</div>
+                    <div><el-tag v-for="(pt, i) in advice.parts" :key="i" size="small" style="margin:0 6px 6px 0">{{ pt }}</el-tag></div>
+                </template>
+                <template v-if="advice.safetyTips && advice.safetyTips.length">
+                    <div class="advice-section-title">安全提示</div>
+                    <div class="advice-tips"><div v-for="(s, i) in advice.safetyTips" :key="i">⚠ {{ s }}</div></div>
+                </template>
+                <div class="advice-cases" v-if="advice.similarCases && advice.similarCases.length">
+                    <div class="advice-section-title" style="margin-top:0">参考历史案例（{{ advice.similarCases.length }} 条）</div>
+                    <div v-for="(c, i) in advice.similarCases" :key="i" class="advice-case">
+                        <b>{{ c.orderNo }}</b>{{ c.currentOrder ? '（本单历史）' : '' }} · {{ c.deviceName }}：{{ c.faultDesc }}<br/>
+                        根因：{{ c.rootCause || '未记录' }}；方案：{{ c.solution || '未记录' }}<template v-if="c.parts">；备件：{{ c.parts }}</template>
+                    </div>
+                </div>
+                <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <el-button size="small" type="success" plain @click="applyAdvice">填入维修记录表单</el-button>
+                    <span class="advice-meta">预计耗时：{{ advice.estimatedTime || '-' }} · 生成于 {{ advice.generatedAt }}</span>
+                </div>
+            </template>
+            <div v-else-if="!adviceLoading" class="advice-meta" style="margin-top:8px">
+                点击「生成建议」，系统会检索该设备的历史维修记录并给出排查思路。
+            </div>
+        </div>
+        <!-- 维修记录自动总结 -->
+        <div class="summary-panel">
+            <div class="advice-head">
+                <div>
+                    <div class="summary-title">📝 维修记录自动总结</div>
+                    <div class="advice-meta">口述或零散记录现场情况，自动整理为「故障根因 / 维修方案 / 更换配件」草稿，确认后再提交</div>
+                </div>
+                <el-button size="small" type="primary" plain :loading="summaryLoading" @click="genSummary">AI 自动总结</el-button>
+            </div>
+            <el-input v-model="summaryText" type="textarea" :rows="2" maxlength="800" show-word-limit
+                      placeholder="例如：电源灯不亮，检查发现保险丝烧断，更换 2A 保险丝一根后重新上电测试正常"></el-input>
+            <template v-if="summary">
+                <el-alert v-if="summary.source === 'RULE'" type="warning" :closable="false" show-icon
+                          title="AI 服务暂不可用，当前为本地规则初步整理结果" style="margin-top:8px"></el-alert>
+                <div class="summary-field">
+                    <span class="summary-label">故障根因</span>
+                    <span class="summary-value">{{ summary.rootCause }}</span>
+                </div>
+                <div class="summary-field">
+                    <span class="summary-label">维修方案</span>
+                    <span class="summary-value" style="white-space:pre-wrap">{{ summary.solution }}</span>
+                </div>
+                <div class="summary-field">
+                    <span class="summary-label">更换配件</span>
+                    <span class="summary-value">{{ summary.parts || '（未提及更换配件）' }}</span>
+                </div>
+                <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <el-button size="small" type="success" plain @click="applySummary">采用草稿并填入表单</el-button>
+                    <span class="advice-meta">{{ summary.note }} · 生成于 {{ summary.generatedAt }}</span>
+                </div>
+            </template>
+        </div>
         <el-form :model="repairForm" label-width="90px">
             <el-form-item label="故障根因">
                 <el-input v-model="repairForm.rootCause" type="textarea" :rows="2"
@@ -217,6 +294,9 @@ startApp('ENGINEER', {
             detailVisible: false, detailId: null,
             // 维修记录
             repairVisible: false, repairOrder: null, repairSubmitting: false,
+            advice: null, adviceLoading: false,
+            // 维修记录自动总结
+            summaryText: '', summary: null, summaryLoading: false,
             repairForm: { rootCause: '', solution: '', parts: '', cost: null, photos: [] },
             // 驳回
             rejectVisible: false, rejectOrder: null,
@@ -251,7 +331,50 @@ startApp('ENGINEER', {
         openRepair(row) {
             this.repairOrder = row;
             this.repairForm = { rootCause: '', solution: '', parts: '', cost: null, photos: [] };
+            this.advice = null;
+            this.summaryText = '';
+            this.summary = null;
             this.repairVisible = true;
+        },
+        async genSummary() {
+            const text = (this.summaryText || '').trim();
+            if (!text) { ElementPlus.ElMessage.warning('请先输入或口述维修过程'); return; }
+            if (!this.repairOrder) return;
+            this.summaryLoading = true;
+            try {
+                this.summary = await reqPost('/api/orders/' + this.repairOrder.id + '/repair-summary', { text });
+            } catch (e) {
+                this.summary = null;
+            } finally {
+                this.summaryLoading = false;
+            }
+        },
+        applySummary() {
+            if (!this.summary) return;
+            if (this.summary.rootCause) this.repairForm.rootCause = this.summary.rootCause;
+            if (this.summary.solution) this.repairForm.solution = this.summary.solution;
+            if (this.summary.parts) this.repairForm.parts = this.summary.parts;
+            ElementPlus.ElMessage.success('草稿已填入表单，请核对修改后再提交');
+        },
+        async loadAdvice() {
+            if (!this.repairOrder) return;
+            this.adviceLoading = true;
+            try {
+                this.advice = await reqGet('/api/orders/' + this.repairOrder.id + '/repair-advice');
+            } catch (e) {
+                this.advice = null;
+            } finally {
+                this.adviceLoading = false;
+            }
+        },
+        applyAdvice() {
+            if (!this.advice) return;
+            const causes = (this.advice.possibleCauses || []).map(c => c.cause).filter(Boolean);
+            const steps = this.advice.steps || [];
+            if (!this.repairForm.rootCause) this.repairForm.rootCause = causes.slice(0, 2).join('；');
+            if (!this.repairForm.solution) this.repairForm.solution = steps.map((s, i) => (i + 1) + '. ' + s).join('\n');
+            if (!this.repairForm.parts) this.repairForm.parts = (this.advice.parts || []).join('、');
+            ElementPlus.ElMessage.success('已填入表单，请结合现场检查结果修改后再提交');
         },
         onRepairPhoto(res) {
             if (res.code === 0) {

@@ -43,10 +43,12 @@ public class SecurityConfig {
                 .antMatchers("/api/orders/my",
                         "/api/orders/*/accept", "/api/orders/*/accept-fail",
                         "/api/orders/*/cancel", "/api/orders/*/resubmit").hasRole("REPORTER")
+                .antMatchers("/api/reporter/assistant/**").hasRole("REPORTER")
                 // 维修工程师接口
                 .antMatchers("/api/orders/pool", "/api/orders/mine").hasRole("ENGINEER")
                 .antMatchers("/api/orders/*/claim", "/api/orders/*/repair", "/api/orders/*/reject",
-                        "/api/orders/*/transfer").hasRole("ENGINEER")
+                        "/api/orders/*/transfer", "/api/orders/*/repair-summary").hasRole("ENGINEER")
+                .antMatchers("/api/orders/*/repair-advice").hasAnyRole("ENGINEER", "ADMIN")
                 // 管理员接口（工单管理/设备台账/人员管理/统计报表/超时预警）
                 .antMatchers("/api/admin/**", "/api/stats/**").hasRole("ADMIN")
                 // 其余（工单详情、通知、上传、设备下拉）登录即可访问，业务层再做数据权限校验

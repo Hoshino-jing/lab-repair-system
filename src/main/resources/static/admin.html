@@ -320,6 +320,65 @@
                                @current-change="p => { auditPage = p; loadAudit(); }"></el-pagination>
             </el-tab-pane>
 
+            <!-- ============ 任务调度 ============ -->
+            <el-tab-pane label="任务调度" name="jobs">
+                <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+                          title="定时任务由 scheduled_job 表驱动，可随时启停、修改 Cron 或立即执行；修改后立即生效，无需重启服务" />
+                <div style="display:flex;gap:10px;margin-bottom:12px;align-items:center">
+                    <span class="job-muted">Cron 为 6 位：秒 分 时 日 月 周，例如 <code class="cron-code">0 0 8 * * ?</code> 表示每天 8:00；5 位写法自动补齐秒位为 0</span>
+                    <el-button style="margin-left:auto" :loading="loadingJobs" @click="loadJobs">刷新</el-button>
+                </div>
+                <el-table :data="jobs" stripe v-loading="loadingJobs">
+                    <el-table-column label="任务" min-width="150">
+                        <template #default="{row}">
+                            <div style="font-weight:600">{{ row.jobName }}</div>
+                            <div class="job-key">{{ row.jobKey }}</div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="description" label="任务说明" min-width="205">
+                        <template #default="{row}"><div class="job-desc">{{ row.description }}</div></template>
+                    </el-table-column>
+                    <el-table-column label="Cron 表达式" width="125">
+                        <template #default="{row}"><code class="cron-code">{{ row.cron }}</code></template>
+                    </el-table-column>
+                    <el-table-column label="启用" width="62" align="center">
+                        <template #default="{row}">
+                            <el-switch :model-value="row.enabled" :before-change="() => toggleJob(row)" />
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="下次执行" width="160">
+                        <template #default="{row}">
+                            <span :class="row.enabled ? '' : 'job-muted'">{{ row.nextRunTime }}</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="上次执行" width="170">
+                        <template #default="{row}">
+                            <template v-if="row.lastRunTime">
+                                <div>{{ fmt(row.lastRunTime) }}</div>
+                                <div style="margin-top:2px">
+                                    <el-tooltip :content="row.lastMessage || '-'" placement="top">
+                                        <el-tag size="small" :type="jobStatusTag(row.lastStatus)">{{ jobStatusLabel(row.lastStatus) }}</el-tag>
+                                    </el-tooltip>
+                                    <span class="job-muted" style="margin-left:6px">耗时 {{ row.lastDurationMs || 0 }} ms</span>
+                                </div>
+                            </template>
+                            <span v-else class="job-muted">尚未执行</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="runCount" label="执行次数" width="88" align="center"></el-table-column>
+                    <el-table-column label="操作" width="196" fixed="right">
+                        <template #default="{row}">
+                            <el-button size="small" type="primary" style="padding:4px 7px" :loading="runningJobId === row.id" @click="runJob(row)">立即执行</el-button>
+                            <el-button size="small" style="padding:4px 6px;margin-left:6px" @click="openJobCron(row)">改 Cron</el-button>
+                            <el-button size="small" style="padding:4px 6px;margin-left:6px" @click="openJobLogs(row)">记录</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <div class="job-muted" style="margin-top:10px">
+                    提示：任务执行过程与结果会记录在「记录」中（每个任务保留最近 100 条）；停用任务不会自动触发，但仍可手动立即执行。
+                </div>
+            </el-tab-pane>
+
             <!-- ============ 通知记录 ============ -->
             <el-tab-pane label="通知记录" name="notify">
                 <el-table :data="notifications" stripe v-loading="loadingNotify">
@@ -500,6 +559,117 @@
             <el-button type="primary" @click="saveUser">保存</el-button>
         </template>
     </el-dialog>
+
+    <!-- 修改任务 Cron -->
+    <el-dialog v-model="jobCronVisible" title="修改任务 Cron" width="500px">
+        <el-form label-width="90px">
+            <el-form-item label="任务">
+                <span style="font-weight:600">{{ jobCronForm.name }}</span>
+            </el-form-item>
+            <el-form-item label="Cron">
+                <el-input v-model="jobCronForm.cron" placeholder="0 0 8 * * ?"/>
+            </el-form-item>
+            <el-form-item label="常用示例">
+                <div style="display:flex;flex-wrap:wrap;gap:6px">
+                    <el-button v-for="p in cronPresets" :key="p.cron" size="small" @click="jobCronForm.cron = p.cron">{{ p.label }}</el-button>
+                </div>
+            </el-form-item>
+            <el-alert type="info" :closable="false" show-icon
+                      title="6 位格式：秒 分 时 日 月 周；5 位写法会自动补齐秒位为 0。保存后立即按新表达式重新调度。"/>
+        </el-form>
+        <template #footer>
+            <el-button @click="jobCronVisible = false">返回</el-button>
+            <el-button type="primary" :loading="savingJobCron" @click="saveJobCron">保存并生效</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 任务执行记录 -->
+    <el-dialog v-model="jobLogVisible" :title="'执行记录 · ' + (currentJob ? currentJob.jobName : '')" width="840px">
+        <el-table :data="jobLogs" stripe v-loading="loadingJobLogs" max-height="420">
+            <el-table-column label="开始时间" width="165">
+                <template #default="{row}">{{ fmt(row.startTime) }}</template>
+            </el-table-column>
+            <el-table-column label="触发方式" width="90">
+                <template #default="{row}">
+                    <el-tag size="small" :type="row.triggerType === 'MANUAL' ? 'warning' : 'info'">{{ row.triggerType === 'MANUAL' ? '手动' : '定时' }}</el-tag>
+                </template>
+            </el-table-column>
+            <el-table-column label="状态" width="85">
+                <template #default="{row}">
+                    <el-tag size="small" :type="jobStatusTag(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
+                </template>
+            </el-table-column>
+            <el-table-column label="耗时" width="90">
+                <template #default="{row}">{{ row.durationMs || 0 }} ms</template>
+            </el-table-column>
+            <el-table-column prop="message" label="执行结果" min-width="300" show-overflow-tooltip></el-table-column>
+        </el-table>
+        <template #footer>
+            <el-button @click="jobLogVisible = false">关闭</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 智能运营助手（Agent） -->
+    <div class="agent-fab" @click="openAgent" title="智能运营助手">
+        <span class="dot"></span><span>🤖 智能助手</span>
+    </div>
+    <el-dialog v-model="agentVisible" title="智能运营助手 · 管理端 Agent" width="600px" top="6vh" :close-on-click-modal="false">
+        <div class="agent-body">
+            <div class="agent-status">
+                <span class="badge" :class="agentStatus.available ? 'on' : 'off'">
+                    {{ agentStatus.available ? 'AI 已连接 · ' + agentStatus.model : '未配置 AI 密钥 · 本地规则模式' }}
+                </span>
+                <span>查数据 · 生成催办/分派草稿（需确认后执行）</span>
+            </div>
+            <div class="agent-msgs" ref="agentMsgs">
+                <div v-if="agentMessages.length === 0" class="agent-empty">
+                    试试问我：「今天整体情况怎么样」「待分派的工单有哪些」「工程师现在谁最忙」<br/>
+                    「催办 RO00000005」「把 RO00000005 分派给王芳」「智能分派 RO00000005」
+                </div>
+                <template v-for="(m, idx) in agentMessages" :key="idx">
+                    <div v-if="m.role === 'user'" class="agent-msg is-user">
+                        <div class="agent-bubble">{{ m.content }}</div>
+                    </div>
+                    <div v-else class="agent-msg is-bot">
+                        <div style="max-width:100%">
+                            <div class="agent-bubble" :class="{ 'is-rule': m.source === 'RULE' }">{{ cleanAgent(m.content) }}</div>
+                            <div class="agent-trace" v-if="m.toolCalls && m.toolCalls.length">
+                                <span v-for="(t, ti) in m.toolCalls" :key="ti" class="agent-trace-item" :class="{ 'is-err': !t.ok }">
+                                    {{ t.ok ? '✓' : '!' }} {{ t.label }}<template v-if="t.brief"> · {{ t.brief }}</template>
+                                </span>
+                            </div>
+                            <div class="agent-actions" v-if="m.actions && m.actions.length">
+                                <div v-for="a in m.actions" :key="a.id" class="agent-action">
+                                    <div class="agent-action-title">⚡ {{ a.title }}</div>
+                                    <div class="agent-action-summary">{{ a.summary }}</div>
+                                    <div class="agent-action-btns">
+                                        <template v-if="!a.done && !a.cancelled">
+                                            <el-button size="small" type="primary" :loading="a.running" @click="confirmAgentAction(a)">确认执行</el-button>
+                                            <el-button size="small" @click="a.cancelled = true">取消</el-button>
+                                        </template>
+                                        <span v-else-if="a.done" class="is-done">✓ {{ a.result || '已执行' }}</span>
+                                        <span v-else style="font-size:12px;color:var(--text-3)">已取消</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+                <div v-if="agentSending" class="agent-msg is-bot">
+                    <div class="agent-bubble" style="color:var(--text-3)">正在思考并查询数据...</div>
+                </div>
+            </div>
+            <div class="agent-quick" v-if="agentMessages.length === 0">
+                <span class="agent-quick-item" v-for="q in agentQuick" :key="q" @click="askAgent(q)">{{ q }}</span>
+            </div>
+            <div class="agent-input">
+                <el-input v-model="agentInput" type="textarea" :rows="2" resize="none"
+                          placeholder="输入问题，Enter 发送，Shift+Enter 换行" :disabled="agentSending"
+                          @keydown.enter.exact.prevent="sendAgent()"></el-input>
+                <el-button type="primary" :loading="agentSending" @click="sendAgent()">发送</el-button>
+            </div>
+        </div>
+    </el-dialog>
 </div>
 
 <script src="/lib/vue.global.prod.js"></script>
@@ -537,6 +707,23 @@ startApp('ADMIN', {
             // 操作审计
             auditLogs: [], auditTotal: 0, auditPage: 1, auditSize: 10, loadingAudit: false,
             auditKeyword: '', auditAction: '', auditOrderNo: '', auditActions: {},
+            // 任务调度
+            jobs: [], loadingJobs: false, runningJobId: null,
+            jobCronVisible: false, savingJobCron: false, jobCronForm: { id: null, name: '', cron: '' },
+            jobLogVisible: false, loadingJobLogs: false, currentJob: null, jobLogs: [],
+            cronPresets: [
+                { label: '每分钟', cron: '0 * * * * ?' },
+                { label: '每 5 分钟', cron: '0 */5 * * * ?' },
+                { label: '每小时', cron: '0 0 * * * ?' },
+                { label: '每天 08:00', cron: '0 0 8 * * ?' },
+                { label: '每天 18:00', cron: '0 0 18 * * ?' },
+                { label: '每周一 09:00', cron: '0 0 9 ? * MON' },
+                { label: '每月 1 日 09:00', cron: '0 0 9 1 * ?' }
+            ],
+            // 智能运营助手
+            agentVisible: false, agentInput: '', agentSending: false, agentMessages: [], agentStatusLoaded: false,
+            agentStatus: { available: false, model: '' },
+            agentQuick: ['今天整体情况怎么样', '待分派的工单有哪些', '工程师现在谁最忙', '哪些设备快到期保养了', '有哪些超时工单'],
             // 通用
             detailVisible: false, detailId: null,
             dispatchVisible: false, dispatchOrder: null, dispatchEngineerId: null, engineers: [],
@@ -833,6 +1020,142 @@ startApp('ADMIN', {
             return 'warning';
         },
 
+        // ===== 任务调度 =====
+        jobStatusLabel(s) {
+            return { SUCCESS: '成功', FAIL: '失败', SKIP: '跳过' }[s] || (s || '-');
+        },
+        jobStatusTag(s) {
+            return { SUCCESS: 'success', FAIL: 'danger', SKIP: 'warning' }[s] || 'info';
+        },
+        async loadJobs() {
+            this.loadingJobs = true;
+            try { this.jobs = await reqGet('/api/admin/jobs'); }
+            finally { this.loadingJobs = false; }
+        },
+        async toggleJob(row) {
+            const target = !row.enabled;
+            try {
+                const updated = await reqPut('/api/admin/jobs/' + row.id + '/enabled', { enabled: target });
+                row.enabled = updated.enabled;
+                row.nextRunTime = updated.nextRunTime;
+                ElementPlus.ElMessage.success(updated.enabled ? '任务已启用，将按 Cron 自动执行' : '任务已停用，不再自动触发');
+                return true;
+            } catch (e) {
+                return false;
+            }
+        },
+        async runJob(row) {
+            this.runningJobId = row.id;
+            try {
+                const r = await reqPost('/api/admin/jobs/' + row.id + '/run');
+                if (r.status === 'SUCCESS') {
+                    ElementPlus.ElMessage.success('执行成功（' + (r.durationMs || 0) + ' ms）：' + r.message);
+                } else if (r.status === 'SKIP') {
+                    ElementPlus.ElMessage.warning(r.message);
+                } else {
+                    ElementPlus.ElMessage.error(r.message);
+                }
+                this.loadJobs();
+            } finally {
+                this.runningJobId = null;
+            }
+        },
+        openJobCron(row) {
+            this.jobCronForm = { id: row.id, name: row.jobName, cron: row.cron };
+            this.jobCronVisible = true;
+        },
+        async saveJobCron() {
+            if (!this.jobCronForm.cron || !this.jobCronForm.cron.trim()) {
+                ElementPlus.ElMessage.warning('请输入 Cron 表达式');
+                return;
+            }
+            this.savingJobCron = true;
+            try {
+                const updated = await reqPut('/api/admin/jobs/' + this.jobCronForm.id + '/cron', { cron: this.jobCronForm.cron.trim() });
+                ElementPlus.ElMessage.success('Cron 已更新为 ' + updated.cron + '，下次执行：' + updated.nextRunTime);
+                this.jobCronVisible = false;
+                this.loadJobs();
+            } catch (e) {
+                // 校验失败提示已由统一请求封装弹出，保留弹窗便于修改
+            } finally {
+                this.savingJobCron = false;
+            }
+        },
+        async openJobLogs(row) {
+            this.currentJob = row;
+            this.jobLogVisible = true;
+            this.loadingJobLogs = true;
+            this.jobLogs = [];
+            try { this.jobLogs = await reqGet('/api/admin/jobs/' + row.id + '/logs'); }
+            finally { this.loadingJobLogs = false; }
+        },
+
+        // ===== 智能运营助手 =====
+        cleanAgent(s) {
+            return String(s || '').replace(/\*\*/g, '').replace(/^#{1,6}\s*/gm, '');
+        },
+        openAgent() {
+            this.agentVisible = true;
+            if (!this.agentStatusLoaded) {
+                reqGet('/api/admin/agent/status').then(r => {
+                    this.agentStatus = r;
+                    this.agentStatusLoaded = true;
+                }).catch(() => { });
+            }
+            this.scrollAgent();
+        },
+        scrollAgent() {
+            this.$nextTick(() => {
+                const el = this.$refs.agentMsgs;
+                if (el) el.scrollTop = el.scrollHeight;
+            });
+        },
+        askAgent(q) { this.sendAgent(q); },
+        async sendAgent(text) {
+            const msg = (text != null ? text : this.agentInput || '').trim();
+            if (!msg || this.agentSending) return;
+            if (text == null) this.agentInput = '';
+            const history = this.agentMessages
+                .filter(m => (m.role === 'user' || m.role === 'assistant') && m.content)
+                .slice(-12)
+                .map(m => ({ role: m.role, content: m.content }));
+            this.agentMessages.push({ role: 'user', content: msg });
+            this.agentSending = true;
+            this.scrollAgent();
+            try {
+                const r = await reqPost('/api/admin/agent/chat', { message: msg, history });
+                this.agentMessages.push({
+                    role: 'assistant', content: r.reply, source: r.source,
+                    toolCalls: r.toolCalls || [],
+                    actions: (r.actions || []).map(a => ({ ...a, done: false, cancelled: false, running: false }))
+                });
+            } catch (e) {
+                this.agentMessages.push({
+                    role: 'assistant', source: 'RULE', toolCalls: [], actions: [],
+                    content: '抱歉，助手暂时无法响应，请稍后再试。'
+                });
+            } finally {
+                this.agentSending = false;
+                this.scrollAgent();
+            }
+        },
+        async confirmAgentAction(a) {
+            a.running = true;
+            try {
+                const r = await reqPost('/api/admin/agent/confirm', { type: a.type, params: a.params });
+                a.done = true;
+                a.result = r.message || '已执行';
+                ElementPlus.ElMessage.success(r.message || '操作已执行');
+                this.loadOrders();
+                this.loadDash();
+                this.loadOverdue();
+            } catch (e) {
+                // 统一错误提示由请求封装处理
+            } finally {
+                a.running = false;
+            }
+        },
+
         async onTabChange(t) {
             if (t === 'dash') this.loadDash();
             if (t === 'orders') this.loadOrders();
@@ -842,6 +1165,7 @@ startApp('ADMIN', {
             if (t === 'notify') this.loadNotifications();
             if (t === 'maintenance') this.loadMaintenance();
             if (t === 'audit') { if (!Object.keys(this.auditActions).length) this.auditActions = await reqGet('/api/admin/audit-actions'); this.loadAudit(); }
+            if (t === 'jobs') this.loadJobs();
         }
     },
     mounted() {

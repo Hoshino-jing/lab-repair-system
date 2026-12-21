@@ -11,7 +11,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -52,17 +51,9 @@ public class TimeoutChecker {
     @Value("${repair.timeout.remind-interval-minutes:30}")
     private int remindIntervalMinutes;
 
-    /** 定时检测：每 60 秒执行一次 */
-    @Scheduled(fixedDelay = 60000, initialDelay = 20000)
-    public void autoCheck() {
-        try {
-            check();
-        } catch (Exception e) {
-            log.error("超时检测任务执行失败", e);
-        }
-    }
+    // 定时触发已统一交由任务调度中心管理（scheduled_job 表 TIMEOUT_CHECK，默认每分钟一次，可在管理端启停/改 Cron）
 
-    /** 执行超时检测，返回本次新标记的工单数（管理员可手动触发） */
+    /** 执行超时检测，返回本次新标记的工单数（调度中心 / 管理端手动触发均调用 check()） */
     public int check() {
         LocalDateTime now = LocalDateTime.now();
         int marked = 0;

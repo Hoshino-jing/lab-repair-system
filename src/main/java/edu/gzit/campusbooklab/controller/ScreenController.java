@@ -1,10 +1,11 @@
 package edu.gzit.campusbooklab.controller;
 
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import edu.gzit.campusbooklab.common.ApiResult;
 import edu.gzit.campusbooklab.common.OrderStatus;
 import edu.gzit.campusbooklab.entity.RepairOrder;
 import edu.gzit.campusbooklab.mapper.RepairOrderMapper;
+import edu.gzit.campusbooklab.service.EnhanceService;
+import edu.gzit.campusbooklab.service.StatsService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -21,44 +22,60 @@ import java.util.stream.Collectors;
 /**
  * 数据可视化大屏专用接口（只读聚合 / 脱敏 / 无需登录）。
  * 供投屏展示使用，仅返回统计类数据，不包含手机号、报修人等隐私字段。
+ * 统计口径统一复用 StatsService（管理端看板）与 EnhanceService（保养提醒），保证大屏与后台数据同步。
  */
 @RestController
 public class ScreenController {
 
     @Autowired
     private RepairOrderMapper orderMapper;
+    @Autowired
+    private StatsService statsService;
+    @Autowired
+    private EnhanceService enhanceService;
 
     /** 大屏一次性聚合数据 */
     @GetMapping("/api/screen/data")
     public ApiResult<Map<String, Object>> data() {
         List<RepairOrder> all = orderMapper.selectList(null);
+        // 与管理端「统计看板」共用同一套汇总口径，避免大屏与后台数字不一致
+        Map<String, Object> summary = statsService.summary();
+        Map<String, Object> maint = enhanceService.maintenanceSummary();
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("updateTime", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
 
-        // ===== KPI =====
-        Map<String, Object> kpi = new LinkedHashMap<>();
+        // ===== KPI（与管理端看板同源）=====
         Map<String, Long> byStatus = all.stream().collect(Collectors.groupingBy(
                 RepairOrder::getStatus, Collectors.counting()));
-        kpi.put("total", all.size());
-        kpi.put("pending", byStatus.getOrDefault(OrderStatus.PENDING_DISPATCH, 0L));
-        kpi.put("claimed", byStatus.getOrDefault(OrderStatus.CLAIMED, 0L));
-        kpi.put("waiting", byStatus.getOrDefault(OrderStatus.WAITING_ACCEPT, 0L));
-        kpi.put("completed", byStatus.getOrDefault(OrderStatus.COMPLETED, 0L));
-        kpi.put("overdue", all.stream().filter(o -> Boolean.TRUE.equals(o.getOverdue())).count());
-        LocalDate today = LocalDate.now();
-        kpi.put("todayNew", all.stream().filter(o -> o.getCreateTime() != null
-                && today.equals(o.getCreateTime().toLocalDate())).count());
-        long passed = all.stream().filter(o -> OrderStatus.ACCEPT_PASSED.equals(o.getAcceptStatus())).count();
-        long failed = all.stream().filter(o -> OrderStatus.ACCEPT_FAILED.equals(o.getAcceptStatus())).count();
-        kpi.put("acceptPassRate", passed + failed == 0 ? 100.0
-                : Math.round(passed * 1000.0 / (passed + failed)) / 10.0);
+        long claimed = byStatus.getOrDefault(OrderStatus.CLAIMED, 0L);
+        long waiting = byStatus.getOrDefault(OrderStatus.WAITING_ACCEPT, 0L);
+
+        Map<String, Object> kpi = new LinkedHashMap<>();
+        kpi.put("total", summary.get("total"));
+        kpi.put("todayNew", summary.get("todayNew"));
+        kpi.put("pending", summary.get("pending"));
+        kpi.put("claimed", claimed);
+        kpi.put("waiting", waiting);
+        kpi.put("processing", claimed + waiting);           // 处理中 = 已接单 + 待验收
+        kpi.put("completed", summary.get("completed"));
+        kpi.put("rejected", summary.get("rejected"));
+        kpi.put("cancelled", summary.get("cancelled"));
+        kpi.put("overdue", summary.get("overdue"));
+        kpi.put("avgCompleteHours", summary.get("avgCompleteHours"));
+        kpi.put("acceptPassRate", summary.get("acceptPassRate"));
+        kpi.put("avgRating", summary.get("avgRating"));
+        kpi.put("ratedCount", summary.get("ratedCount"));
+        kpi.put("maintOverdue", maint.get("overdue"));
+        kpi.put("maintDueSoon", maint.get("dueSoon"));
+        kpi.put("maintTotal", maint.get("total"));
         result.put("kpi", kpi);
 
-        // ===== 状态分布（环形图）=====
+        // ===== 状态分布（环形图，与管理端 byStatus 一一对应）=====
         List<Map<String, Object>> statusDist = new ArrayList<>();
         addPair(statusDist, "待分派", byStatus.getOrDefault(OrderStatus.PENDING_DISPATCH, 0L));
-        addPair(statusDist, "维修中", byStatus.getOrDefault(OrderStatus.CLAIMED, 0L)
-                + byStatus.getOrDefault(OrderStatus.WAITING_ACCEPT, 0L));
+        addPair(statusDist, "已接单", claimed);
+        addPair(statusDist, "待验收", waiting);
         addPair(statusDist, "已完成", byStatus.getOrDefault(OrderStatus.COMPLETED, 0L));
         addPair(statusDist, "已驳回", byStatus.getOrDefault(OrderStatus.REJECTED, 0L));
         addPair(statusDist, "已取消", byStatus.getOrDefault(OrderStatus.CANCELLED, 0L));
@@ -160,7 +177,7 @@ public class ScreenController {
         if (s == null) return "-";
         switch (s) {
             case OrderStatus.PENDING_DISPATCH: return "待分派";
-            case OrderStatus.CLAIMED: return "维修中";
+            case OrderStatus.CLAIMED: return "已接单";
             case OrderStatus.WAITING_ACCEPT: return "待验收";
             case OrderStatus.REJECTED: return "已驳回";
             case OrderStatus.COMPLETED: return "已完成";

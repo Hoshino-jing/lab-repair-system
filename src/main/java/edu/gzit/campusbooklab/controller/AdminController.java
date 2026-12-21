@@ -3,19 +3,27 @@ package edu.gzit.campusbooklab.controller;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import edu.gzit.campusbooklab.common.ApiResult;
+import edu.gzit.campusbooklab.dto.AgentChatReq;
+import edu.gzit.campusbooklab.dto.AgentConfirmReq;
 import edu.gzit.campusbooklab.dto.DeviceReq;
 import edu.gzit.campusbooklab.dto.DispatchReq;
+import edu.gzit.campusbooklab.dto.JobCronReq;
+import edu.gzit.campusbooklab.dto.JobToggleReq;
 import edu.gzit.campusbooklab.dto.ReasonReq;
 import edu.gzit.campusbooklab.dto.UserReq;
 import edu.gzit.campusbooklab.entity.Device;
 import edu.gzit.campusbooklab.entity.Notification;
 import edu.gzit.campusbooklab.entity.RepairOrder;
+import edu.gzit.campusbooklab.entity.ScheduledJob;
+import edu.gzit.campusbooklab.entity.ScheduledJobLog;
 import edu.gzit.campusbooklab.entity.User;
 import edu.gzit.campusbooklab.mapper.NotificationMapper;
 import edu.gzit.campusbooklab.mapper.RepairOrderMapper;
 import edu.gzit.campusbooklab.security.LoginUser;
+import edu.gzit.campusbooklab.service.AdminAgentService;
 import edu.gzit.campusbooklab.service.DeviceService;
 import edu.gzit.campusbooklab.service.FaultLevelService;
+import edu.gzit.campusbooklab.service.JobSchedulerService;
 import edu.gzit.campusbooklab.service.OrderService;
 import edu.gzit.campusbooklab.service.StatsService;
 import edu.gzit.campusbooklab.service.UserService;
@@ -67,6 +75,10 @@ public class AdminController {
     private FaultLevelService faultLevelService;
     @Autowired
     private edu.gzit.campusbooklab.service.EnhanceService enhanceService;
+    @Autowired
+    private JobSchedulerService jobSchedulerService;
+    @Autowired
+    private AdminAgentService adminAgentService;
 
     // ==================== 工单管理 ====================
 
@@ -283,6 +295,62 @@ public class AdminController {
     @GetMapping("/api/admin/audit-actions")
     public ApiResult<Map<String, String>> auditActions() {
         return ApiResult.ok(enhanceService.actionDict());
+    }
+
+    // ==================== 任务调度中心 ====================
+
+    /** 定时任务列表（含下次执行时间、上次执行结果） */
+    @GetMapping("/api/admin/jobs")
+    public ApiResult<List<ScheduledJob>> jobs() {
+        return ApiResult.ok(jobSchedulerService.listJobs());
+    }
+
+    /** 修改任务 Cron 表达式（立即重新注册） */
+    @PutMapping("/api/admin/jobs/{id}/cron")
+    public ApiResult<ScheduledJob> updateJobCron(@PathVariable Long id,
+                                                 @Validated @RequestBody JobCronReq req) {
+        return ApiResult.ok(jobSchedulerService.updateCron(id, req));
+    }
+
+    /** 启用 / 停用任务 */
+    @PutMapping("/api/admin/jobs/{id}/enabled")
+    public ApiResult<ScheduledJob> toggleJob(@PathVariable Long id,
+                                             @Validated @RequestBody JobToggleReq req) {
+        return ApiResult.ok(jobSchedulerService.toggle(id, req));
+    }
+
+    /** 立即执行任务（同步返回结果） */
+    @PostMapping("/api/admin/jobs/{id}/run")
+    public ApiResult<Map<String, Object>> runJob(@PathVariable Long id) {
+        return ApiResult.ok(jobSchedulerService.runNow(id));
+    }
+
+    /** 任务执行记录（最近 50 条） */
+    @GetMapping("/api/admin/jobs/{id}/logs")
+    public ApiResult<List<ScheduledJobLog>> jobLogs(@PathVariable Long id) {
+        return ApiResult.ok(jobSchedulerService.logs(id));
+    }
+
+    // ==================== 智能运营助手（Agent） ====================
+
+    /** AI 助手状态：是否已配置模型（未配置时前端降级为本地规则助手） */
+    @GetMapping("/api/admin/agent/status")
+    public ApiResult<Map<String, Object>> agentStatus() {
+        return ApiResult.ok(adminAgentService.status());
+    }
+
+    /** 运营助手对话：模型自动调用只读工具查询，写操作返回待确认卡片 */
+    @PostMapping("/api/admin/agent/chat")
+    public ApiResult<Map<String, Object>> agentChat(@AuthenticationPrincipal LoginUser me,
+                                                    @Validated @RequestBody AgentChatReq req) {
+        return ApiResult.ok(adminAgentService.chat(toUser(me), req.getMessage(), req.getHistory()));
+    }
+
+    /** 确认执行助手生成的待办操作（催办/分派/智能分派） */
+    @PostMapping("/api/admin/agent/confirm")
+    public ApiResult<Map<String, Object>> agentConfirm(@AuthenticationPrincipal LoginUser me,
+                                                       @RequestBody AgentConfirmReq req) {
+        return ApiResult.ok(adminAgentService.confirm(toUser(me), req));
     }
 
     // ==================== 通知记录 ====================

@@ -847,3 +847,134 @@ body::before {
 .el-alert .el-alert__title { color: var(--text-1) !important; }
 .el-alert .el-alert__description { color: var(--text-2) !important; }
 .el-form-item__label { color: var(--text-2) !important; }
+
+/* ============ 任务调度 ============ */
+.job-key { font-size: 10.5px; color: var(--text-3); margin-top: 2px; letter-spacing: 0; white-space: nowrap; }
+.job-muted { color: var(--text-3); font-size: 12px; }
+.cron-code { font-family: Consolas, Menlo, monospace; font-size: 12px; color: var(--neon-cyan, #67e8f9); background: rgba(34, 211, 238, .10); border: 1px solid rgba(34, 211, 238, .22); border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+
+/* 任务说明允许换行显示完整文本 */
+.job-desc { white-space: normal; word-break: break-word; line-height: 1.55; font-size: 12.5px; }
+
+/* ============ 智能运营助手（管理端） ============ */
+.agent-fab {
+  position: fixed; right: 26px; bottom: 26px; z-index: 2000;
+  display: flex; align-items: center; gap: 8px;
+  padding: 11px 18px; border-radius: 999px; cursor: pointer;
+  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
+  color: #fff; font-size: 14px; font-weight: 600; letter-spacing: .5px;
+  box-shadow: 0 10px 28px rgba(79, 124, 255, .45);
+  border: 1px solid rgba(255, 255, 255, .18);
+  transition: transform .2s, box-shadow .2s;
+  user-select: none;
+}
+.agent-fab:hover { transform: translateY(-2px); box-shadow: 0 14px 34px rgba(79, 124, 255, .55); }
+.agent-fab .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+
+.agent-body { display: flex; flex-direction: column; height: 60vh; min-height: 380px; }
+.agent-status { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); margin-bottom: 10px; }
+.agent-status .badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-2); }
+.agent-status .badge.on { color: var(--ok); border-color: rgba(52, 211, 153, .4); background: rgba(52, 211, 153, .08); }
+.agent-status .badge.off { color: var(--warn); border-color: rgba(251, 191, 36, .4); background: rgba(251, 191, 36, .08); }
+.agent-msgs { flex: 1; overflow-y: auto; padding: 4px 4px 8px; display: flex; flex-direction: column; gap: 12px; }
+.agent-msg { display: flex; }
+.agent-msg.is-user { justify-content: flex-end; }
+.agent-bubble {
+  max-width: 88%; padding: 10px 13px; border-radius: 12px; font-size: 13.5px; line-height: 1.7;
+  white-space: pre-wrap; word-break: break-word;
+}
+.agent-msg.is-user .agent-bubble {
+  background: linear-gradient(135deg, rgba(79, 124, 255, .9), rgba(124, 92, 255, .9));
+  color: #fff; border-bottom-right-radius: 4px;
+}
+.agent-msg.is-bot .agent-bubble {
+  background: var(--bg-3); border: 1px solid var(--line); color: var(--text-1);
+  border-bottom-left-radius: 4px;
+}
+.agent-msg.is-bot.is-rule .agent-bubble { border-color: rgba(251, 191, 36, .35); }
+.agent-trace { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.agent-trace-item {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 2px 8px; border-radius: 999px;
+  background: rgba(34, 211, 238, .08); border: 1px solid rgba(34, 211, 238, .22); color: var(--neon-cyan);
+}
+.agent-trace-item.is-err { background: rgba(251, 113, 133, .08); border-color: rgba(251, 113, 133, .3); color: var(--danger); }
+.agent-actions { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.agent-action {
+  border: 1px solid rgba(251, 191, 36, .38); background: rgba(251, 191, 36, .07);
+  border-radius: 10px; padding: 10px 12px;
+}
+.agent-action-title { font-size: 13px; font-weight: 600; color: var(--warn); margin-bottom: 3px; }
+.agent-action-summary { font-size: 12.5px; color: var(--text-2); line-height: 1.6; }
+.agent-action-btns { display: flex; gap: 8px; margin-top: 8px; }
+.agent-action .is-done { font-size: 12px; color: var(--ok); }
+.agent-quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; }
+.agent-quick-item {
+  font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line-strong); color: var(--text-2); background: rgba(91, 124, 250, .06);
+  transition: all .15s;
+}
+.agent-quick-item:hover { color: var(--text-1); border-color: var(--brand-1); background: rgba(91, 124, 250, .16); }
+.agent-input { display: flex; gap: 8px; }
+.agent-input .el-textarea { flex: 1; }
+.agent-empty { color: var(--text-3); font-size: 12.5px; text-align: center; padding: 26px 0; }
+
+/* ============ AI 维修建议（工程师端） ============ */
+.advice-panel {
+  border: 1px solid rgba(34, 211, 238, .28); background: rgba(34, 211, 238, .05);
+  border-radius: 10px; padding: 12px 14px; margin-bottom: 14px;
+}
+.advice-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.advice-title { font-size: 13px; font-weight: 600; color: var(--neon-cyan); }
+.advice-meta { font-size: 11.5px; color: var(--text-3); margin-top: 4px; }
+.advice-summary { font-size: 13px; color: var(--text-1); line-height: 1.7; margin: 10px 0 6px; }
+.advice-section-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); margin: 10px 0 5px; }
+.advice-cause { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; line-height: 1.7; color: var(--text-1); }
+.advice-cause .cause-tag { flex-shrink: 0; font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line-strong); color: var(--text-2); }
+.advice-cause .cause-tag.high { color: var(--danger); border-color: rgba(251, 113, 133, .4); background: rgba(251, 113, 133, .08); }
+.advice-cause .cause-tag.mid { color: var(--warn); border-color: rgba(251, 191, 36, .4); background: rgba(251, 191, 36, .08); }
+.advice-cause .cause-reason { color: var(--text-3); font-size: 12px; }
+.advice-steps { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.8; color: var(--text-1); }
+.advice-cases { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.advice-case { font-size: 12px; color: var(--text-2); line-height: 1.65; padding: 4px 0; border-bottom: 1px dashed rgba(124, 140, 190, .12); }
+.advice-case:last-child { border-bottom: none; }
+.advice-case b { color: var(--text-1); font-weight: 600; }
+.advice-tips { font-size: 12px; color: var(--warn); line-height: 1.7; }
+
+/* ============ 对话式报修助手（报修端） ============ */
+.report-assistant {
+  border: 1px solid rgba(91, 124, 250, .32);
+  background: linear-gradient(180deg, rgba(91, 124, 250, .09), rgba(91, 124, 250, .03));
+  border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; max-width: 760px;
+}
+.ra-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.ra-title { font-size: 13.5px; font-weight: 600; color: var(--neon-blue); }
+.ra-badge {
+  flex-shrink: 0; font-size: 11.5px; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid var(--line-strong); color: var(--text-3); white-space: nowrap;
+}
+.ra-badge.on { color: var(--ok); border-color: rgba(52, 211, 153, .4); background: rgba(52, 211, 153, .08); }
+.ra-badge.off { color: var(--warn); border-color: rgba(251, 191, 36, .4); background: rgba(251, 191, 36, .08); }
+.ra-msgs { flex: none; height: auto; max-height: 240px; min-height: 0; margin-top: 10px; padding: 4px 2px 6px; gap: 10px; }
+.ra-level {
+  margin-top: 10px; border: 1px solid rgba(34, 211, 238, .28); background: rgba(34, 211, 238, .05);
+  border-radius: 8px; padding: 10px 12px;
+}
+.ra-level-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.ra-level-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.ra-level-row { font-size: 12.5px; color: var(--text-2); line-height: 1.7; }
+.ra-level-row b { color: var(--text-1); font-weight: 600; }
+.ra-level-row.ra-applied { color: var(--ok); margin-top: 4px; }
+.ra-form-title {
+  font-size: 13px; font-weight: 600; color: var(--text-2);
+  margin: 4px 0 12px; padding-left: 8px; border-left: 3px solid var(--brand-1);
+}
+
+/* ============ 维修记录自动总结（工程师端） ============ */
+.summary-panel {
+  border: 1px solid rgba(251, 191, 36, .32); background: rgba(251, 191, 36, .05);
+  border-radius: 10px; padding: 12px 14px; margin-bottom: 14px;
+}
+.summary-title { font-size: 13px; font-weight: 600; color: var(--warn); }
+.summary-field { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.7; margin-top: 8px; color: var(--text-1); }
+.summary-label { flex-shrink: 0; width: 56px; color: var(--text-3); font-size: 12px; padding-top: 1px; }
+.summary-value { flex: 1; word-break: break-word; }

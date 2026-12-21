@@ -25,6 +25,59 @@
             <!-- ============ 新建报修 ============ -->
             <el-tab-pane label="新建报修" name="create">
                 <el-card shadow="never">
+                    <!-- 对话式报修助手 -->
+                    <div class="report-assistant">
+                        <div class="ra-head">
+                            <div>
+                                <div class="ra-title">🤖 对话式报修助手</div>
+                                <div class="advice-meta">直接说说哪台设备出了什么问题，助手会带出设备与分类、整理故障描述，并给出 AI 定级理由</div>
+                            </div>
+                            <span class="ra-badge" :class="raStatus.available ? 'on' : 'off'">
+                                {{ raStatus.available ? 'AI 已连接 · ' + raStatus.model : '本地规则模式' }}
+                            </span>
+                        </div>
+                        <div class="agent-msgs ra-msgs" v-if="raMessages.length" ref="raMsgs">
+                            <template v-for="(m, idx) in raMessages" :key="idx">
+                                <div v-if="m.role === 'user'" class="agent-msg is-user">
+                                    <div class="agent-bubble">{{ m.content }}</div>
+                                </div>
+                                <div v-else class="agent-msg is-bot">
+                                    <div style="max-width:100%">
+                                        <div class="agent-bubble" :class="{ 'is-rule': m.source === 'RULE' }">{{ m.content }}</div>
+                                        <div class="agent-trace" v-if="m.trace && m.trace.length">
+                                            <span v-for="(t, ti) in m.trace" :key="ti" class="agent-trace-item" :class="{ 'is-err': !t.ok }">
+                                                {{ t.ok ? '✓' : '·' }} {{ t.label }}<template v-if="t.brief"> · {{ t.brief }}</template>
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
+                            <div v-if="raSending" class="agent-msg is-bot">
+                                <div class="agent-bubble" style="color:var(--text-3)">正在识别设备并整理故障描述...</div>
+                            </div>
+                        </div>
+                        <div class="agent-quick" v-if="raMessages.length === 0">
+                            <span class="agent-quick-item" v-for="q in raQuick" :key="q" @click="askReporter(q)">{{ q }}</span>
+                        </div>
+                        <div class="agent-input">
+                            <el-input v-model="raInput" type="textarea" :rows="1" resize="none" :disabled="raSending"
+                                      placeholder="例如：实验楼A-301 的激光干涉仪开机没反应，今早开始的（Enter 发送）"
+                                      @keydown.enter.exact.prevent="sendReporter()"></el-input>
+                            <el-button type="primary" :loading="raSending" @click="sendReporter()">发送</el-button>
+                        </div>
+                        <div class="ra-level" v-if="raResult && (raResult.priority || raResult.applied)">
+                            <div class="ra-level-head" v-if="raResult.priority">
+                                <el-tag :type="priorityTag(raResult.priority)" size="small" effect="dark">{{ raResult.priority }} {{ raResult.priorityName }}</el-tag>
+                                <span class="ra-level-title">AI 故障定级</span>
+                                <el-tag v-if="raResult.safetyWarning" type="danger" size="small" effect="plain">安全隐患 · 请立即断电</el-tag>
+                                <el-tag v-if="raResult.source === 'RULE'" type="warning" size="small" effect="plain">本地规则</el-tag>
+                            </div>
+                            <div class="ra-level-row" v-if="raResult.priority"><b>定级依据：</b>{{ raResult.priorityReason }}</div>
+                            <div class="ra-level-row" v-if="raResult.priority"><b>建议措施：</b>{{ raResult.prioritySuggestion }}</div>
+                            <div class="ra-level-row ra-applied" v-if="raResult.applied">✓ 已自动预填：{{ raAppliedHint }}（下方表单已同步，可继续手动修改）</div>
+                        </div>
+                    </div>
+                    <div class="ra-form-title">报修表单（可直接手动修改）</div>
                     <el-form :model="form" label-width="90px" style="max-width:640px">
                         <el-form-item label="设备来源">
                             <el-radio-group v-model="form.mode">
@@ -251,6 +304,10 @@ startApp('REPORTER', {
             form: { mode: 'ledger', deviceId: null, deviceCode: '', deviceName: '', location: '', faultDesc: '', faultPhotos: [], contact: ME.phone || '' },
             devices: [],
             submitting: false,
+            // 对话式报修助手
+            raStatus: { available: false, model: '' }, raStatusLoaded: false,
+            raQuick: ['实验楼A-301 的激光干涉仪开机没反应，今早开始的', '气相色谱仪运行时一直报警，压力不稳定', '实验楼B-203 的示波器屏幕黑屏了'],
+            raInput: '', raSending: false, raMessages: [], raResult: null, raAppliedHint: '',
             // 我的工单
             myOrders: [], loadingMy: false,
             // 详情
@@ -282,6 +339,81 @@ startApp('REPORTER', {
         onDeviceChange(id) {
             const d = this.devices.find(x => x.id === id);
             if (d) this.form.location = d.location;
+        },
+        // ===== 对话式报修助手 =====
+        loadRaStatus() {
+            if (this.raStatusLoaded) return;
+            reqGet('/api/reporter/assistant/status').then(r => {
+                this.raStatus = r;
+                this.raStatusLoaded = true;
+            }).catch(() => { });
+        },
+        scrollRa() {
+            this.$nextTick(() => {
+                const el = this.$refs.raMsgs;
+                if (el) el.scrollTop = el.scrollHeight;
+            });
+        },
+        askReporter(q) { this.sendReporter(q); },
+        async sendReporter(text) {
+            const msg = (text != null ? text : this.raInput || '').trim();
+            if (!msg || this.raSending) return;
+            if (text == null) this.raInput = '';
+            if (!this.raStatusLoaded) this.loadRaStatus();
+            const history = this.raMessages
+                .filter(m => m.content)
+                .slice(-12)
+                .map(m => ({ role: m.role, content: m.content }));
+            this.raMessages.push({ role: 'user', content: msg });
+            this.raSending = true;
+            this.scrollRa();
+            try {
+                const r = await reqPost('/api/reporter/assistant/chat', {
+                    message: msg,
+                    history,
+                    draft: {
+                        deviceId: this.form.mode === 'ledger' ? this.form.deviceId : null,
+                        deviceCode: this.form.mode === 'manual' ? this.form.deviceCode : null,
+                        deviceName: this.form.mode === 'manual' ? this.form.deviceName : null,
+                        location: this.form.location,
+                        faultDesc: this.form.faultDesc
+                    }
+                });
+                this.raMessages.push({ role: 'assistant', content: r.reply, source: r.source, trace: r.trace || [] });
+                this.applyReporterDraft(r);
+            } catch (e) {
+                this.raMessages.push({
+                    role: 'assistant', source: 'RULE', trace: [],
+                    content: '抱歉，报修助手暂时无法响应，请稍后再试或直接填写下方表单。'
+                });
+            } finally {
+                this.raSending = false;
+                this.scrollRa();
+            }
+        },
+        applyReporterDraft(r) {
+            const d = (r && r.draft) || {};
+            const applied = [];
+            if (d.deviceId) {
+                this.form.mode = 'ledger';
+                this.form.deviceId = d.deviceId;
+                applied.push((d.deviceCode || '') + ' ' + (d.deviceName || '') + (d.category ? '（' + d.category + '）' : ''));
+            } else if (d.deviceCode) {
+                this.form.mode = 'manual';
+                this.form.deviceCode = d.deviceCode;
+                if (d.deviceName) this.form.deviceName = d.deviceName;
+                applied.push(d.deviceCode + '（未入台账，提交后待核实）');
+            }
+            if (d.location) {
+                this.form.location = d.location;
+                applied.push('位置 ' + d.location);
+            }
+            if (d.faultDesc) {
+                this.form.faultDesc = d.faultDesc;
+                applied.push('已生成故障描述');
+            }
+            this.raAppliedHint = applied.join('，');
+            this.raResult = Object.assign({}, r, { applied: applied.length > 0 });
         },
         // 照片上传回调
         onFaultPhoto(res) {
@@ -320,6 +452,8 @@ startApp('REPORTER', {
                     '提交成功', { type: 'success' });
                 // 重置表单
                 this.form = { mode: 'ledger', deviceId: null, deviceCode: '', deviceName: '', location: '', faultDesc: '', faultPhotos: [], contact: ME.phone || '' };
+                this.raResult = null;
+                this.raAppliedHint = '';
                 this.loadMy();
             } catch (e) {
                 // 业务异常（重复报修拦截等）已由统一拦截器弹出提示
@@ -406,6 +540,7 @@ startApp('REPORTER', {
     async mounted() {
         this.loadDevices();
         this.loadMy();
+        this.loadRaStatus();
     }
 });
 </script>

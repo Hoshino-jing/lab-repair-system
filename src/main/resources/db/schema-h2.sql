@@ -144,3 +144,37 @@ CREATE INDEX IF NOT EXISTS idx_maint_device ON device_maintenance (device_id);
 
 -- 服务评价统计视图所需索引
 CREATE INDEX IF NOT EXISTS idx_order_rating ON repair_order (rating);
+
+-- ============ 任务调度中心 ============
+-- 可管理的定时任务配置：由调度中心动态注册 Cron，管理端可启停、改 Cron、立即执行
+CREATE TABLE IF NOT EXISTS scheduled_job (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    job_key          VARCHAR(50) NOT NULL,
+    job_name         VARCHAR(100),
+    description      VARCHAR(300),
+    cron             VARCHAR(80),
+    enabled          BOOLEAN DEFAULT TRUE,
+    last_run_time    DATETIME,
+    last_status      VARCHAR(20),
+    last_message     VARCHAR(500),
+    last_duration_ms BIGINT,
+    run_count        INT DEFAULT 0,
+    create_time      DATETIME,
+    update_time      DATETIME
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_sched_job_key ON scheduled_job (job_key);
+
+-- 定时任务执行记录：每次定时/手动触发留痕，方便排查
+CREATE TABLE IF NOT EXISTS scheduled_job_log (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    job_id       BIGINT,
+    job_key      VARCHAR(50),
+    job_name     VARCHAR(100),
+    trigger_type VARCHAR(20),
+    status       VARCHAR(20),
+    message      VARCHAR(500),
+    start_time   DATETIME,
+    duration_ms  BIGINT,
+    create_time  DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_sched_log_job ON scheduled_job_log (job_id);

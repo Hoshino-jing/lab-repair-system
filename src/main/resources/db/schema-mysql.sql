@@ -137,3 +137,36 @@ CREATE TABLE IF NOT EXISTS device_maintenance (
     create_time   DATETIME,
     KEY idx_maint_device (device_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '设备保养记录表';
+
+-- 任务调度中心：可管理的定时任务配置
+CREATE TABLE IF NOT EXISTS scheduled_job (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    job_key          VARCHAR(50) NOT NULL COMMENT '任务唯一标识',
+    job_name         VARCHAR(100) COMMENT '任务名称',
+    description      VARCHAR(300) COMMENT '任务说明',
+    cron             VARCHAR(80) COMMENT 'Cron 表达式（6 位：秒 分 时 日 月 周）',
+    enabled          TINYINT(1) DEFAULT 1 COMMENT '是否启用',
+    last_run_time    DATETIME COMMENT '上次执行时间',
+    last_status      VARCHAR(20) COMMENT '上次执行状态 SUCCESS/FAIL/SKIP',
+    last_message     VARCHAR(500) COMMENT '上次执行结果说明',
+    last_duration_ms BIGINT COMMENT '上次执行耗时（毫秒）',
+    run_count        INT DEFAULT 0 COMMENT '累计执行次数',
+    create_time      DATETIME,
+    update_time      DATETIME,
+    UNIQUE KEY uk_sched_job_key (job_key)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '定时任务配置表';
+
+-- 定时任务执行记录
+CREATE TABLE IF NOT EXISTS scheduled_job_log (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    job_id       BIGINT COMMENT '任务ID',
+    job_key      VARCHAR(50) COMMENT '任务标识快照',
+    job_name     VARCHAR(100) COMMENT '任务名称快照',
+    trigger_type VARCHAR(20) COMMENT '触发方式 SCHEDULE/MANUAL',
+    status       VARCHAR(20) COMMENT '执行状态 SUCCESS/FAIL/SKIP',
+    message      VARCHAR(500) COMMENT '执行结果说明',
+    start_time   DATETIME COMMENT '开始时间',
+    duration_ms  BIGINT COMMENT '耗时（毫秒）',
+    create_time  DATETIME,
+    KEY idx_sched_log_job (job_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '定时任务执行记录表';
