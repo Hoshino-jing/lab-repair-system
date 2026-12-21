@@ -1,0 +1,60 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: lab-repair-order-system
+  profiles:
+    # 默认 demo 演示模式（H2 文件库，无需配置 MySQL）；完整模式用 --spring.profiles.active=mysql
+    active: demo
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 20MB
+  cache:
+    type: redis
+  # Redis 连接（本机默认即可，如需修改在此配置）
+  # redis:
+  #   host: 127.0.0.1
+  #   port: 6379
+  # RabbitMQ 连接（本机默认 guest/guest 即可）
+  # rabbitmq:
+  #   host: 127.0.0.1
+  #   port: 5672
+  #   username: guest
+  #   password: guest
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+# ===== 报修工单业务配置 =====
+repair:
+  # 照片上传保存目录
+  upload-dir: ./uploads
+  # 重复报修拦截窗口（秒），默认 3600 = 1 小时，可按需调整
+  duplicate-window-seconds: 3600
+  # true=按预设规则自动分派（工程师负责分类匹配）；false=工程师自主抢单
+  auto-dispatch-enabled: false
+  # RabbitMQ 不可用时设为 false（消息自动降级为直接落库）
+  mq-enabled: true
+  # 超时预警阈值（分钟）
+  timeout:
+    pending-minutes: 30
+    claimed-minutes: 120
+    # 超时未办结工单自动提醒负责人间隔（分钟）
+    remind-interval-minutes: 30
+  # 工单催办限频间隔（分钟）
+  urge-interval-minutes: 10
+  # AI 故障等级判断（阿里百炼/通义千问）
+  # 密钥通过环境变量 REPAIR_AI_API_KEY 注入，不要写进仓库；
+  # 未配置时自动降级为本地规则引擎，系统仍可正常运行
+  ai:
+    enabled: true
+    api-key: ${REPAIR_AI_API_KEY:}
+    api-url: https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
+    model: qwen-plus

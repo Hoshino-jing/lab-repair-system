@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <title>工程师工作台 - 实验室设备报修工单系统</title>
+    <link rel="stylesheet" href="/lib/element-plus.css">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<div id="app">
+    <page-header></page-header>
+    <div class="page-container">
+        <div class="page-banner">
+            <div class="banner-icon">⚙️</div>
+            <div class="banner-text">
+                <h2>维修工程师工作台</h2>
+                <p>抢单接单、现场检修、提交维修记录，让每一台设备恢复运转</p>
+            </div>
+            <div class="banner-side">
+                <div class="big">{{ pool.length }}</div>
+                <div class="cap">待接单工单</div>
+            </div>
+        </div>
+        <el-tabs v-model="tab">
+            <!-- ============ 待接单工单池 ============ -->
+            <el-tab-pane :label="'待接单工单池（' + pool.length + '）'" name="pool">
+                <el-table :data="pool" stripe v-loading="loadingPool">
+                    <el-table-column prop="orderNo" label="工单编号" width="115"></el-table-column>
+                    <el-table-column label="等级" width="80">
+                        <template #default="{row}">
+                            <el-tag v-if="row.priority" :type="priorityTag(row.priority)" size="small" effect="dark">
+                                {{ row.priority }}
+                            </el-tag>
+                            <span v-else>-</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="设备" min-width="170">
+                        <template #default="{row}">
+                            {{ row.deviceCode }} · {{ row.deviceName }}
+                            <el-tag size="small" type="info" style="margin-left:4px" v-if="row.category">{{ row.category }}</el-tag>
+                            <el-tag size="small" type="warning" style="margin-left:4px" v-if="!row.deviceId">设备待核实</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="location" label="位置" width="110" show-overflow-tooltip></el-table-column>
+                    <el-table-column prop="reporterName" label="报修人" width="90"></el-table-column>
+                    <el-table-column prop="contact" label="联系方式" width="120"></el-table-column>
+                    <el-table-column prop="faultDesc" label="故障现象" min-width="180" show-overflow-tooltip></el-table-column>
+                    <el-table-column prop="createTime" label="提交时间" width="160">
+                        <template #default="{row}">
+                            <div>{{ row.createTime }}</div>
+                            <span v-if="row.urgeCount" class="urge-badge">🔔 已催办×{{ row.urgeCount }}</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="150" fixed="right">
+                        <template #default="{row}">
+                            <el-button size="small" @click="openDetail(row.id)">详情</el-button>
+                            <el-button size="small" type="primary" @click="doClaim(row)">抢单</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <div class="page-tip">工单池按提交时间排序，先到先得；接单后工单进入“我的维修工单”。</div>
+            </el-tab-pane>
+
+            <!-- ============ 我的维修工单 ============ -->
+            <el-tab-pane :label="'我的维修工单（' + mine.length + '）'" name="mine">
+                <el-table :data="mine" stripe v-loading="loadingMine">
+                    <el-table-column prop="orderNo" label="工单编号" width="115"></el-table-column>
+                    <el-table-column label="等级" width="80">
+                        <template #default="{row}">
+                            <el-tag v-if="row.priority" :type="priorityTag(row.priority)" size="small" effect="dark">
+                                {{ row.priority }}
+                            </el-tag>
+                            <span v-else>-</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="设备" min-width="170">
+                        <template #default="{row}">{{ row.deviceCode }} · {{ row.deviceName }}</template>
+                    </el-table-column>
+                    <el-table-column prop="location" label="位置" width="110" show-overflow-tooltip></el-table-column>
+                    <el-table-column prop="reporterName" label="报修人" width="90"></el-table-column>
+                    <el-table-column label="状态" width="130">
+                        <template #default="{row}">
+                            <el-tag :type="statusTag(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+                            <span v-if="row.overdue" class="overdue-tag">超时</span>
+                            <div style="margin-top:3px" v-if="row.urgeCount || row.transferCount">
+                                <span v-if="row.urgeCount" class="urge-badge">催办×{{ row.urgeCount }}</span>
+                                <span v-if="row.transferCount" class="transfer-badge">转派×{{ row.transferCount }}</span>
+                            </div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="createTime" label="提交时间" width="160"></el-table-column>
+                    <el-table-column label="操作" width="330" fixed="right">
+                        <template #default="{row}">
+                            <el-button size="small" @click="openDetail(row.id)">详情</el-button>
+                            <template v-if="row.status === 'CLAIMED'">
+                                <el-button size="small" type="primary" @click="openRepair(row)">维修记录</el-button>
+                                <el-button size="small" type="warning" plain @click="askReject(row)">驳回</el-button>
+                                <el-button size="small" type="primary" plain @click="openTransfer(row)">转派</el-button>
+                            </template>
+                            <el-tag v-if="row.status === 'WAITING_ACCEPT'" size="small" type="info"
+                                    style="margin-left:8px">等待报修人验收</el-tag>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </el-tab-pane>
+        </el-tabs>
+    </div>
+
+    <!-- 工单详情 -->
+    <order-detail-dialog v-model="detailVisible" :order-id="detailId"></order-detail-dialog>
+
+    <!-- 维修记录提交 -->
+    <el-dialog v-model="repairVisible" title="填写维修记录（提交后等待报修人验收）" width="620px">
+        <el-form :model="repairForm" label-width="90px">
+            <el-form-item label="故障根因">
+                <el-input v-model="repairForm.rootCause" type="textarea" :rows="2"
+                          placeholder="如：电机轴承磨损、探头断线等"/>
+            </el-form-item>
+            <el-form-item label="维修方案">
+                <el-input v-model="repairForm.solution" type="textarea" :rows="3"
+                          placeholder="现场检修过程、处理方式、调试结果等"/>
+            </el-form-item>
+            <el-form-item label="更换配件">
+                <el-input v-model="repairForm.parts" placeholder="如：电机轴承 ×2（没有则留空）"></el-input>
+            </el-form-item>
+            <el-form-item label="维修费用">
+                <el-input-number v-model="repairForm.cost" :min="0" :precision="2" :step="50"
+                                 placeholder="选填"/>
+            </el-form-item>
+            <el-form-item label="检修照片">
+                <el-upload action="/api/upload" name="file" :show-file-list="false"
+                           :on-success="onRepairPhoto" accept="image/*">
+                    <el-button type="primary" plain>上传检修凭证</el-button>
+                    <template #tip>
+                        <div class="el-upload__tip">检修前后对比照片等，单张不超过 5MB</div>
+                    </template>
+                </el-upload>
+                <div class="photo-list" style="margin-top:8px">
+                    <el-image v-for="(p,i) in repairForm.photos" :key="i" :src="p" fit="cover"
+                              :preview-src-list="repairForm.photos"
+                              style="width:72px;height:72px;border-radius:6px"/>
+                </div>
+            </el-form-item>
+        </el-form>
+        <template #footer>
+            <el-button @click="repairVisible = false">返回</el-button>
+            <el-button type="primary" :loading="repairSubmitting" @click="doRepair">提交维修结果</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 驳回工单 -->
+    <el-dialog v-model="rejectVisible" title="驳回工单（退回报修人补充信息）" width="480px">
+        <el-form label-width="90px">
+            <el-form-item label="驳回原因">
+                <el-select v-model="rejectSel" style="width:100%">
+                    <el-option label="不在负责范围" value="不在负责范围"></el-option>
+                    <el-option label="设备不在台账" value="设备不在台账"></el-option>
+                    <el-option label="信息严重缺失" value="信息严重缺失"></el-option>
+                    <el-option label="非故障类问题" value="非故障类问题"></el-option>
+                    <el-option label="其他" value="其他"></el-option>
+                </el-select>
+            </el-form-item>
+            <el-form-item label="补充说明">
+                <el-input v-model="rejectDetail" type="textarea" :rows="3"
+                          placeholder="详细说明驳回原因，如：请核对设备编号 / 请补充故障现象"/>
+            </el-form-item>
+        </el-form>
+        <template #footer>
+            <el-button @click="rejectVisible = false">返回</el-button>
+            <el-button type="warning" @click="doReject">确认驳回</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 工单转派 -->
+    <el-dialog v-model="transferVisible" title="工单转派（转交其他工程师协作）" width="540px">
+        <template v-if="transferOrder">
+            <el-descriptions :column="1" border size="small" style="margin-bottom:14px">
+                <el-descriptions-item label="工单编号">{{ transferOrder.orderNo }}</el-descriptions-item>
+                <el-descriptions-item label="设备">{{ transferOrder.deviceCode }} · {{ transferOrder.deviceName }}</el-descriptions-item>
+                <el-descriptions-item label="故障现象">{{ transferOrder.faultDesc }}</el-descriptions-item>
+            </el-descriptions>
+            <el-alert type="info" :closable="false" style="margin-bottom:12px"
+                      title="转派后工单由接收工程师继续处理，系统会通知对方与报修人，并记入操作审计。"/>
+            <el-form label-width="90px">
+                <el-form-item label="转派给">
+                    <el-select v-model="transferForm.engineerId" placeholder="选择接收转派的工程师" style="width:100%">
+                        <el-option v-for="e in transferEngineers" :key="e.id" :value="e.id"
+                                   :label="e.realName + '（擅长：' + (e.responsibleCategories || '-') + '，在手 ' + e.activeOrders + ' 单）'"/>
+                    </el-select>
+                </el-form-item>
+                <el-form-item label="转派原因">
+                    <el-input v-model="transferForm.reason" type="textarea" :rows="3"
+                              placeholder="选填，如：需要其他专长工程师协作 / 临时无法继续处理"/>
+                </el-form-item>
+            </el-form>
+            <el-empty v-if="transferEngineers.length === 0" description="暂无其他可转派的启用工程师" :image-size="50"/>
+        </template>
+        <template #footer>
+            <el-button @click="transferVisible = false">返回</el-button>
+            <el-button type="primary" :disabled="!transferForm.engineerId" @click="doTransfer">确认转派</el-button>
+        </template>
+    </el-dialog>
+</div>
+
+<script src="/lib/vue.global.prod.js"></script>
+<script src="/lib/element-plus.full.min.js"></script>
+<script src="/lib/element-plus.zh-cn.min.js"></script>
+<script src="/lib/axios.min.js"></script>
+<script src="/js/common.js"></script>
+<script>
+startApp('ENGINEER', {
+    data() {
+        return {
+            tab: 'pool',
+            pool: [], loadingPool: false,
+            mine: [], loadingMine: false,
+            detailVisible: false, detailId: null,
+            // 维修记录
+            repairVisible: false, repairOrder: null, repairSubmitting: false,
+            repairForm: { rootCause: '', solution: '', parts: '', cost: null, photos: [] },
+            // 驳回
+            rejectVisible: false, rejectOrder: null,
+            rejectSel: '信息严重缺失', rejectDetail: '',
+            // 转派
+            transferVisible: false, transferOrder: null, transferEngineers: [],
+            transferForm: { engineerId: null, reason: '' }
+        };
+    },
+    methods: {
+        fmt, statusLabel, statusTag,
+        priorityTag(p) {
+            return { P0: 'danger', P1: 'warning', P2: 'primary', P3: 'info' }[p] || 'info';
+        },
+        async loadPool() {
+            this.loadingPool = true;
+            try { this.pool = await reqGet('/api/orders/pool'); } finally { this.loadingPool = false; }
+        },
+        async loadMine() {
+            this.loadingMine = true;
+            try { this.mine = await reqGet('/api/orders/mine'); } finally { this.loadingMine = false; }
+        },
+        openDetail(id) { this.detailId = id; this.detailVisible = true; },
+        async doClaim(row) {
+            await ElementPlus.ElMessageBox.confirm(
+                '确认接单？接单后需按约定完成现场检修并提交维修记录。', '抢单确认', { type: 'primary' });
+            await reqPost('/api/orders/' + row.id + '/claim');
+            ElementPlus.ElMessage.success('接单成功');
+            this.loadPool();
+            this.loadMine();
+        },
+        openRepair(row) {
+            this.repairOrder = row;
+            this.repairForm = { rootCause: '', solution: '', parts: '', cost: null, photos: [] };
+            this.repairVisible = true;
+        },
+        onRepairPhoto(res) {
+            if (res.code === 0) {
+                this.repairForm.photos.push(res.data.url);
+                ElementPlus.ElMessage.success('照片上传成功');
+            } else {
+                ElementPlus.ElMessage.error(res.msg || '上传失败');
+            }
+        },
+        async doRepair() {
+            if (!this.repairForm.rootCause) { ElementPlus.ElMessage.warning('请填写故障根因'); return; }
+            if (!this.repairForm.solution) { ElementPlus.ElMessage.warning('请填写维修方案'); return; }
+            this.repairSubmitting = true;
+            try {
+                await reqPost('/api/orders/' + this.repairOrder.id + '/repair', this.repairForm);
+                ElementPlus.ElMessage.success('维修结果已提交，等待报修人验收');
+                this.repairVisible = false;
+                this.loadMine();
+            } catch (e) {
+                // 统一提示
+            } finally {
+                this.repairSubmitting = false;
+            }
+        },
+        askReject(row) {
+            this.rejectOrder = row;
+            this.rejectSel = '信息严重缺失';
+            this.rejectDetail = '';
+            this.rejectVisible = true;
+        },
+        async doReject() {
+            const reason = this.rejectSel + (this.rejectDetail ? '：' + this.rejectDetail : '');
+            await reqPost('/api/orders/' + this.rejectOrder.id + '/reject', { reason });
+            ElementPlus.ElMessage.success('已驳回，工单退回报修人');
+            this.rejectVisible = false;
+            this.loadMine();
+        },
+        async openTransfer(row) {
+            this.transferOrder = row;
+            this.transferForm = { engineerId: null, reason: '' };
+            this.transferEngineers = await reqGet('/api/orders/engineers');
+            this.transferVisible = true;
+        },
+        async doTransfer() {
+            if (!this.transferForm.engineerId) { ElementPlus.ElMessage.warning('请选择接收转派的工程师'); return; }
+            const target = this.transferEngineers.find(e => e.id === this.transferForm.engineerId);
+            await ElementPlus.ElMessageBox.confirm(
+                '确认将工单 ' + this.transferOrder.orderNo + ' 转派给 ' + (target ? target.realName : '') + '？转派后该工单将由对方继续处理。',
+                '转派确认', { type: 'warning' });
+            await reqPost('/api/orders/' + this.transferOrder.id + '/transfer', this.transferForm);
+            ElementPlus.ElMessage.success('已转派给 ' + (target ? target.realName : '') + '，已通知对方');
+            this.transferVisible = false;
+            this.loadMine();
+        }
+    },
+    mounted() {
+        this.loadPool();
+        this.loadMine();
+    }
+});
+</script>
+</body>
+</html>

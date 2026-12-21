@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>架构方案 C · 数据可视化大屏</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: "Microsoft YaHei", -apple-system, sans-serif; background: #060b1a; color: #d7e6ff; padding: 24px; }
+.shell { max-width: 1240px; margin: 0 auto; }
+.topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.topbar h1 { font-size: 20px; font-weight: 600; color: #eaf2ff; }
+.topbar .sub { color: #5c7099; font-size: 13px; margin-top: 4px; }
+.stack { display: flex; gap: 6px; }
+.stack span { background: #101a33; border: 1px solid #1f3357; border-radius: 4px; padding: 4px 10px; font-size: 12px; color: #7fa3d8; }
+.stack span.hot { background: #0d6efd; color: #fff; border-color: #0d6efd; }
+.hint { background: #0d1730; border: 1px solid #1f3357; border-left: 3px solid #0d6efd; border-radius: 4px; padding: 10px 14px; font-size: 12px; margin-bottom: 16px; line-height: 1.7; color: #8fa8cf; }
+
+/* 大屏：全屏深色 + 三栏 + 中央主视觉 */
+.screen { background: radial-gradient(ellipse at 50% 0%,#12224a 0%,#080f24 55%,#050915 100%); border: 1px solid #1b2e52; border-radius: 6px; padding: 18px 20px 22px; position: relative; overflow: hidden; }
+.screen::before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(30,80,160,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(30,80,160,.06) 1px,transparent 1px); background-size: 34px 34px; pointer-events: none; }
+.shead { text-align: center; padding: 6px 0 18px; position: relative; }
+.shead h2 { font-size: 26px; font-weight: 700; letter-spacing: 6px; color: #eaf4ff; text-shadow: 0 0 20px rgba(80,160,255,.6); }
+.shead .line { width: 260px; height: 1px; margin: 10px auto 0; background: linear-gradient(90deg,transparent,#2e7fd8,transparent); }
+.kpi { display: grid; grid-template-columns: repeat(4,1fr); gap: 14px; margin-bottom: 16px; position: relative; }
+.kpi .k { background: linear-gradient(180deg,rgba(20,50,100,.5),rgba(10,25,55,.3)); border: 1px solid #1e3a66; border-radius: 4px; padding: 14px 16px; text-align: center; }
+.kpi .k .n { font-size: 30px; font-weight: 700; color: #4fc3ff; font-family: "DIN Alternate",sans-serif; text-shadow: 0 0 12px rgba(79,195,255,.5); }
+.kpi .k .n.g { color: #38e8a0; text-shadow: 0 0 12px rgba(56,232,160,.5); }
+.kpi .k .n.o { color: #ffb648; text-shadow: 0 0 12px rgba(255,182,72,.5); }
+.kpi .k .l { font-size: 12px; color: #7fa3d8; margin-top: 4px; }
+.cols { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: 14px; position: relative; }
+.col { display: flex; flex-direction: column; gap: 14px; }
+.panel { background: rgba(12,26,54,.55); border: 1px solid #1b3359; border-radius: 4px; padding: 14px 16px; position: relative; }
+.panel::before,.panel::after { content: ""; position: absolute; width: 10px; height: 10px; border-color: #2e7fd8; border-style: solid; }
+.panel::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+.panel::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+.panel h4 { font-size: 14px; font-weight: 600; color: #cfe4ff; margin-bottom: 14px; padding-left: 10px; border-left: 3px solid #2e7fd8; }
+.hbars .hb { display: flex; align-items: center; gap: 8px; margin-bottom: 11px; font-size: 12px; }
+.hbars .hb .nm { width: 58px; color: #8fa8cf; }
+.hbars .hb .track { flex: 1; height: 8px; background: #12244a; border-radius: 4px; overflow: hidden; }
+.hbars .hb .fill { height: 100%; background: linear-gradient(90deg,#1e5fd8,#4fc3ff); border-radius: 4px; }
+.hbars .hb .v { width: 22px; text-align: right; color: #4fc3ff; }
+.donut { width: 132px; height: 132px; border-radius: 50%; margin: 4px auto 10px; background: conic-gradient(#4fc3ff 0 40%,#38e8a0 40% 68%,#ffb648 68% 86%,#ff6b6b 86% 100%); position: relative; }
+.donut::after { content: "工单状态"; position: absolute; inset: 30px; background: #0b1934; border-radius: 50%; display: grid; place-items: center; font-size: 12px; color: #7fa3d8; }
+.legend2 { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 11px; color: #8fa8cf; justify-content: center; }
+.legend2 i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+.map { flex: 1; min-height: 250px; display: grid; place-items: center; position: relative; background: radial-gradient(circle at 50% 50%,rgba(30,90,180,.15),transparent 70%); }
+.mapdots { position: relative; width: 100%; height: 100%; }
+.mapdots .d { position: absolute; width: 10px; height: 10px; background: #4fc3ff; border-radius: 50%; box-shadow: 0 0 12px #4fc3ff; animation: pulse 2s infinite; }
+.mapdots .d:nth-child(2){ left: 30%; top: 38%; } .mapdots .d:nth-child(3){ left: 62%; top: 30%; }
+.mapdots .d:nth-child(4){ left: 70%; top: 60%; } .mapdots .d:nth-child(5){ left: 45%; top: 66%; }
+.mapdots .lbl { position: absolute; font-size: 11px; color: #7fa3d8; }
+@keyframes pulse { 0%,100%{ opacity: 1; transform: scale(1);} 50%{ opacity:.5; transform: scale(1.4);} }
+.map .center-txt { position: absolute; font-size: 12px; color: #5c7099; }
+.lines { display: flex; align-items: flex-end; gap: 6px; height: 96px; }
+.lines .ln { flex: 1; background: linear-gradient(#38e8a0,#1a7a5a); border-radius: 3px 3px 0 0; opacity: .85; }
+.trend-list .t { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 7px 0; border-bottom: 1px dashed #1b3359; color: #8fa8cf; }
+.trend-list .t b { color: #cfe4ff; font-weight: 500; flex: 1; }
+.trend-list .t .up { color: #38e8a0; } .trend-list .t .warn { color: #ffb648; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div><h1>架构方案 C · 数据可视化大屏（Big Screen）</h1><div class="sub">全屏自适应 · 中央地图主视觉 + 四周图表 · 实时刷新 · 比赛演示吸睛</div></div>
+    <div class="stack"><span class="hot">ECharts GL</span><span>Vue3</span><span>WebSocket</span><span>rem 适配</span></div>
+  </div>
+  <div class="hint">架构特点：独立于管理后台的「展示态」页面，1920×1080 全屏缩放适配；中央地图/设备分布主视觉 + 两侧指标图表 + 顶部 KPI 滚动数字，数据经 WebSocket 实时推送。适合比赛答辩现场投屏，冲击力最强。</div>
+
+  <div class="screen">
+    <div class="shead"><h2>实验室设备报修 · 数据运营中心</h2><div class="line"></div></div>
+    <div class="kpi">
+      <div class="k"><div class="n">10</div><div class="l">今日工单总量</div></div>
+      <div class="k"><div class="n o">3</div><div class="l">待分派工单</div></div>
+      <div class="k"><div class="n g">4</div><div class="l">已完成工单</div></div>
+      <div class="k"><div class="n">98.6%</div><div class="l">按时完成率</div></div>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <div class="panel"><h4>设备分类报修 TOP5</h4><div class="hbars">
+          <div class="hb"><span class="nm">示波器</span><span class="track"><span class="fill" style="width:88%"></span></span><span class="v">32</span></div>
+          <div class="hb"><span class="nm">离心机</span><span class="track"><span class="fill" style="width:70%"></span></span><span class="v">25</span></div>
+          <div class="hb"><span class="nm">显微镜</span><span class="track"><span class="fill" style="width:55%"></span></span><span class="v">20</span></div>
+          <div class="hb"><span class="nm">电子天平</span><span class="track"><span class="fill" style="width:40%"></span></span><span class="v">15</span></div>
+          <div class="hb"><span class="nm">光谱仪</span><span class="track"><span class="fill" style="width:28%"></span></span><span class="v">10</span></div>
+        </div></div>
+        <div class="panel"><h4>工单状态分布</h4><div class="donut"></div>
+          <div class="legend2"><span><i style="background:#4fc3ff"></i>待处理</span><span><i style="background:#38e8a0"></i>已完成</span><span><i style="background:#ffb648"></i>处理中</span><span><i style="background:#ff6b6b"></i>超时</span></div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="panel" style="flex:1"><h4>实验室设备分布热力图</h4>
+          <div class="map"><div class="center-txt">各实验楼实时报修点位</div><div class="mapdots"><span class="d" style="left:52%;top:45%"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="lbl" style="left:54%;top:40%">A栋</span><span class="lbl" style="left:32%;top:33%">B栋</span><span class="lbl" style="left:64%;top:55%">C栋</span></div></div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="panel"><h4>近 7 日维修趋势</h4><div class="lines">
+          <div class="ln" style="height:42%"></div><div class="ln" style="height:66%"></div><div class="ln" style="height:50%"></div><div class="ln" style="height:88%"></div><div class="ln" style="height:70%"></div><div class="ln" style="height:58%"></div><div class="ln" style="height:80%"></div>
+        </div></div>
+        <div class="panel"><h4>实时工单动态</h4><div class="trend-list">
+          <div class="t">● <b>示波器电源故障</b><span class="warn">待分派</span></div>
+          <div class="t">● <b>离心机转速异常</b><span class="up">维修中</span></div>
+          <div class="t">● <b>显微镜成像模糊</b><span class="up">已完成</span></div>
+          <div class="t">● <b>电子天平读数漂移</b><span class="warn">超时</span></div>
+        </div></div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

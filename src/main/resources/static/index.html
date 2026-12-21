@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <title>报修服务 - 实验室设备报修工单系统</title>
+    <link rel="stylesheet" href="/lib/element-plus.css">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<div id="app">
+    <page-header></page-header>
+    <div class="page-container">
+        <div class="page-banner">
+            <div class="banner-icon">🛠️</div>
+            <div class="banner-text">
+                <h2>报修服务台</h2>
+                <p>提交设备故障，实时追踪处理进度，验收维修成果</p>
+            </div>
+            <div class="banner-side">
+                <div class="big">{{ myOrders.length }}</div>
+                <div class="cap">我的工单</div>
+            </div>
+        </div>
+        <el-tabs v-model="tab">
+            <!-- ============ 新建报修 ============ -->
+            <el-tab-pane label="新建报修" name="create">
+                <el-card shadow="never">
+                    <el-form :model="form" label-width="90px" style="max-width:640px">
+                        <el-form-item label="设备来源">
+                            <el-radio-group v-model="form.mode">
+                                <el-radio label="ledger">从设备台账选择（推荐）</el-radio>
+                                <el-radio label="manual">手动输入编号</el-radio>
+                            </el-radio-group>
+                        </el-form-item>
+
+                        <template v-if="form.mode === 'ledger'">
+                            <el-form-item label="设备">
+                                <el-select v-model="form.deviceId" placeholder="请选择报修设备" filterable
+                                           style="width:100%" @change="onDeviceChange">
+                                    <el-option v-for="d in devices" :key="d.id" :value="d.id"
+                                               :label="d.deviceCode + ' | ' + d.deviceName">
+                                        <span>{{ d.deviceCode }} | {{ d.deviceName }}</span>
+                                        <span style="float:right;color:var(--text-3);font-size:12px">{{ d.category }} · {{ d.location }}</span>
+                                    </el-option>
+                                </el-select>
+                            </el-form-item>
+                            <el-form-item label="设备分类">
+                                <el-input :model-value="selectedDevice ? selectedDevice.category : ''" disabled></el-input>
+                            </el-form-item>
+                        </template>
+                        <template v-else>
+                            <el-form-item label="设备编号">
+                                <el-input v-model="form.deviceCode" placeholder="如 SB-2024-005"></el-input>
+                            </el-form-item>
+                            <el-form-item label="设备名称">
+                                <el-input v-model="form.deviceName" placeholder="选填，如 数字示波器"></el-input>
+                            </el-form-item>
+                            <el-form-item>
+                                <el-text type="info" size="small">
+                                    提示：编号未录入台账时，工单将标记“设备待核实”，可能被工程师驳回
+                                </el-text>
+                            </el-form-item>
+                        </template>
+
+                        <el-form-item label="实验室位置">
+                            <el-input v-model="form.location" placeholder="如 实验楼B-203"></el-input>
+                        </el-form-item>
+                        <el-form-item label="故障现象">
+                            <el-input v-model="form.faultDesc" type="textarea" :rows="4" maxlength="500" show-word-limit
+                                      placeholder="请描述故障现象、发生时间、影响程度等"/>
+                        </el-form-item>
+                        <el-form-item label="故障照片">
+                            <el-upload action="/api/upload" name="file" :show-file-list="false"
+                                       :on-success="onFaultPhoto" accept="image/*">
+                                <el-button type="primary" plain>上传照片</el-button>
+                                <template #tip>
+                                    <div class="el-upload__tip">jpg/png 等图片，单张不超过 5MB</div>
+                                </template>
+                            </el-upload>
+                            <div class="photo-list" style="margin-top:8px">
+                                <el-image v-for="(p,i) in form.faultPhotos" :key="i" :src="p" fit="cover"
+                                          :preview-src-list="form.faultPhotos"
+                                          style="width:72px;height:72px;border-radius:6px"/>
+                            </div>
+                        </el-form-item>
+                        <el-form-item label="联系方式">
+                            <el-input v-model="form.contact" placeholder="手机号 / 微信号"></el-input>
+                        </el-form-item>
+                        <el-form-item>
+                            <el-button type="primary" :loading="submitting" @click="submit">提交报修</el-button>
+                        </el-form-item>
+                    </el-form>
+                    <div class="page-tip">
+                        提交后系统自动校验：① 设备合法性（台账比对，报废设备不可报修）；
+                        ② 重复报修拦截（同一设备 1 小时内存在未办结工单时，会拦截并提示原工单号）。
+                    </div>
+                </el-card>
+            </el-tab-pane>
+
+            <!-- ============ 我的工单 ============ -->
+            <el-tab-pane label="我的工单" name="my">
+                <el-table :data="myOrders" stripe v-loading="loadingMy">
+                    <el-table-column prop="orderNo" label="工单编号" width="120"></el-table-column>
+                    <el-table-column label="等级" width="80">
+                        <template #default="{row}">
+                            <el-tag v-if="row.priority" :type="priorityTag(row.priority)" size="small" effect="dark">
+                                {{ row.priority }}
+                            </el-tag>
+                            <span v-else>-</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="设备" min-width="160">
+                        <template #default="{row}">
+                            {{ row.deviceCode }} · {{ row.deviceName }}
+                            <el-tag v-if="row.resubmitCount > 0" size="small" type="warning" style="margin-left:4px">
+                                重新提交×{{ row.resubmitCount }}
+                            </el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="location" label="位置" width="120" show-overflow-tooltip></el-table-column>
+                    <el-table-column label="状态" width="120">
+                        <template #default="{row}">
+                            <el-tag :type="statusTag(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+                            <span v-if="row.overdue" class="overdue-tag">超时</span>
+                            <div style="margin-top:3px" v-if="row.urgeCount">
+                                <span class="urge-badge">已催办×{{ row.urgeCount }}</span>
+                            </div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="engineerName" label="工程师" width="90">
+                        <template #default="{row}">{{ row.engineerName || '-' }}</template>
+                    </el-table-column>
+                    <el-table-column label="服务评价" width="120">
+                        <template #default="{row}">
+                            <span v-if="row.rating" class="rating-stars">★ {{ row.rating }}.0</span>
+                            <span v-else class="log-line">未评价</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="createTime" label="提交时间" width="160"></el-table-column>
+                    <el-table-column label="操作" width="350" fixed="right">
+                        <template #default="{row}">
+                            <el-button size="small" @click="openDetail(row.id)">详情</el-button>
+                            <el-button v-if="['PENDING_DISPATCH','CLAIMED','WAITING_ACCEPT'].includes(row.status)"
+                                       size="small" type="warning" plain @click="urgeOrder(row)">催办</el-button>
+                            <el-button v-if="row.status === 'PENDING_DISPATCH'" size="small" type="danger"
+                                       plain @click="askCancel(row)">取消</el-button>
+                            <el-button v-if="row.status === 'REJECTED'" size="small" type="warning" plain
+                                       @click="openResubmit(row)">重新提交</el-button>
+                            <el-button v-if="row.status === 'WAITING_ACCEPT'" size="small" type="success"
+                                       plain @click="doAccept(row)">验收</el-button>
+                            <el-button v-if="row.status === 'WAITING_ACCEPT'" size="small" type="warning"
+                                       plain @click="askAcceptFail(row)">验收不通过</el-button>
+                            <el-button v-if="row.status === 'COMPLETED'" size="small" type="warning"
+                                       plain @click="openRate(row)">{{ row.rating ? '查看评价' : '评价服务' }}</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </el-tab-pane>
+        </el-tabs>
+    </div>
+
+    <!-- 工单详情 -->
+    <order-detail-dialog v-model="detailVisible" :order-id="detailId"></order-detail-dialog>
+
+    <!-- 取消工单 -->
+    <el-dialog v-model="cancelVisible" title="取消工单" width="460px">
+        <el-alert type="info" :closable="false" style="margin-bottom:12px"
+                  title="仅【待分派】状态可取消；工程师已接单后请联系管理员处理"/>
+        <el-input v-model="cancelReason" type="textarea" :rows="3" placeholder="请填写取消原因（留存记录）"></el-input>
+        <template #footer>
+            <el-button @click="cancelVisible = false">返回</el-button>
+            <el-button type="danger" @click="doCancel">确认取消</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 验收不通过 -->
+    <el-dialog v-model="acceptFailVisible" title="验收不通过（工单回流二次维修）" width="460px">
+        <el-input v-model="acceptFailReason" type="textarea" :rows="3"
+                  placeholder="请填写异议理由，工单将回流给工程师重新检修"/>
+        <template #footer>
+            <el-button @click="acceptFailVisible = false">返回</el-button>
+            <el-button type="warning" @click="doAcceptFail">确认提交异议</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 服务评价 -->
+    <el-dialog v-model="rateVisible" :title="rateOrder && rateOrder.rating ? '我的服务评价' : '服务评价'" width="480px">
+        <template v-if="rateOrder">
+            <el-descriptions :column="1" border size="small" style="margin-bottom:16px">
+                <el-descriptions-item label="工单编号">{{ rateOrder.orderNo }}</el-descriptions-item>
+                <el-descriptions-item label="设备">{{ rateOrder.deviceName }}</el-descriptions-item>
+                <el-descriptions-item label="维修工程师">{{ rateOrder.engineerName || '-' }}</el-descriptions-item>
+            </el-descriptions>
+            <template v-if="!rateOrder.rating">
+                <div style="text-align:center;padding:8px 0 14px">
+                    <div style="font-size:14px;margin-bottom:10px;color:var(--text-2)">对本次维修服务打分</div>
+                    <el-rate v-model="rateForm.rating" :colors="['#99A9BF','#F7BA2A','#FF9900']" size="large"
+                             style="justify-content:center"></el-rate>
+                </div>
+                <el-input v-model="rateForm.comment" type="textarea" :rows="3" maxlength="200"
+                          placeholder="说说您的体验（选填），例如响应速度、维修质量、服务态度"/>
+            </template>
+            <template v-else>
+                <div class="rated-box">
+                    <div class="rated-score">★ {{ rateOrder.rating }}.0</div>
+                    <div class="rated-comment">{{ rateOrder.ratingComment || '（未填写评语）' }}</div>
+                    <div class="log-line">评价时间：{{ fmt(rateOrder.rateTime) }}</div>
+                </div>
+            </template>
+        </template>
+        <template #footer>
+            <el-button @click="rateVisible = false">返回</el-button>
+            <el-button v-if="rateOrder && !rateOrder.rating" type="warning" @click="doRate">提交评价</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 重新提交（被驳回后补充信息） -->
+    <el-dialog v-model="resubmitVisible" title="补充信息后重新提交" width="560px">
+        <el-alert type="warning" :closable="false" style="margin-bottom:12px"
+                  :title="'驳回原因：' + (resubmitOrder ? resubmitOrder.rejectReason : '')"/>
+        <el-form label-width="90px">
+            <el-form-item label="故障描述">
+                <el-input v-model="resubmitForm.faultDesc" type="textarea" :rows="4"
+                          placeholder="补充修改后的故障信息"/>
+            </el-form-item>
+            <el-form-item label="实验室位置">
+                <el-input v-model="resubmitForm.location"></el-input>
+            </el-form-item>
+            <el-form-item label="联系方式">
+                <el-input v-model="resubmitForm.contact"></el-input>
+            </el-form-item>
+        </el-form>
+        <template #footer>
+            <el-button @click="resubmitVisible = false">返回</el-button>
+            <el-button type="primary" @click="doResubmit">重新提交</el-button>
+        </template>
+    </el-dialog>
+</div>
+
+<script src="/lib/vue.global.prod.js"></script>
+<script src="/lib/element-plus.full.min.js"></script>
+<script src="/lib/element-plus.zh-cn.min.js"></script>
+<script src="/lib/axios.min.js"></script>
+<script src="/js/common.js"></script>
+<script>
+startApp('REPORTER', {
+    data() {
+        return {
+            tab: 'create',
+            // 新建报修表单
+            form: { mode: 'ledger', deviceId: null, deviceCode: '', deviceName: '', location: '', faultDesc: '', faultPhotos: [], contact: ME.phone || '' },
+            devices: [],
+            submitting: false,
+            // 我的工单
+            myOrders: [], loadingMy: false,
+            // 详情
+            detailVisible: false, detailId: null,
+            // 取消
+            cancelVisible: false, cancelReason: '', cancelOrder: null,
+            // 验收不通过
+            acceptFailVisible: false, acceptFailReason: '', acceptFailOrder: null,
+            // 服务评价
+            rateVisible: false, rateOrder: null, rateForm: { rating: 5, comment: '' },
+            // 重新提交
+            resubmitVisible: false, resubmitOrder: null,
+            resubmitForm: { faultDesc: '', location: '', contact: '' }
+        };
+    },
+    computed: {
+        selectedDevice() {
+            return this.devices.find(d => d.id === this.form.deviceId);
+        }
+    },
+    methods: {
+        fmt, statusLabel, statusTag, photoList,
+        priorityTag(p) {
+            return { P0: 'danger', P1: 'warning', P2: 'primary', P3: 'info' }[p] || 'info';
+        },
+        async loadDevices() {
+            this.devices = await reqGet('/api/devices/options');
+        },
+        onDeviceChange(id) {
+            const d = this.devices.find(x => x.id === id);
+            if (d) this.form.location = d.location;
+        },
+        // 照片上传回调
+        onFaultPhoto(res) {
+            if (res.code === 0) {
+                this.form.faultPhotos.push(res.data.url);
+                ElementPlus.ElMessage.success('照片上传成功');
+            } else {
+                ElementPlus.ElMessage.error(res.msg || '上传失败');
+            }
+        },
+        async submit() {
+            if (this.form.mode === 'ledger' && !this.form.deviceId) {
+                ElementPlus.ElMessage.warning('请选择报修设备');
+                return;
+            }
+            if (this.form.mode === 'manual' && !this.form.deviceCode) {
+                ElementPlus.ElMessage.warning('请填写设备编号');
+                return;
+            }
+            if (!this.form.faultDesc) { ElementPlus.ElMessage.warning('请填写故障现象'); return; }
+            if (!this.form.contact) { ElementPlus.ElMessage.warning('请填写联系方式'); return; }
+            this.submitting = true;
+            try {
+                const body = {
+                    deviceId: this.form.mode === 'ledger' ? this.form.deviceId : null,
+                    deviceCode: this.form.mode === 'manual' ? this.form.deviceCode : null,
+                    deviceName: this.form.mode === 'manual' ? this.form.deviceName : null,
+                    location: this.form.location,
+                    faultDesc: this.form.faultDesc,
+                    faultPhotos: this.form.faultPhotos,
+                    contact: this.form.contact
+                };
+                const o = await reqPost('/api/orders', body);
+                ElementPlus.ElMessageBox.alert(
+                    '工单编号 ' + o.orderNo + ' 已提交成功，等待工程师接单/分派，进度可在“我的工单”中查看。',
+                    '提交成功', { type: 'success' });
+                // 重置表单
+                this.form = { mode: 'ledger', deviceId: null, deviceCode: '', deviceName: '', location: '', faultDesc: '', faultPhotos: [], contact: ME.phone || '' };
+                this.loadMy();
+            } catch (e) {
+                // 业务异常（重复报修拦截等）已由统一拦截器弹出提示
+            } finally {
+                this.submitting = false;
+            }
+        },
+        async loadMy() {
+            this.loadingMy = true;
+            try {
+                this.myOrders = await reqGet('/api/orders/my');
+            } finally {
+                this.loadingMy = false;
+            }
+        },
+        openDetail(id) { this.detailId = id; this.detailVisible = true; },
+        async urgeOrder(row) {
+            await ElementPlus.ElMessageBox.confirm(
+                '确认催办工单 ' + row.orderNo + '？系统将立即提醒'
+                + (row.status === 'PENDING_DISPATCH' ? '工程师和管理员' : '负责工程师与管理员') + '尽快处理。',
+                '一键催办', { type: 'warning' });
+            try {
+                const r = await reqPost('/api/orders/' + row.id + '/urge');
+                ElementPlus.ElMessage.success('已催办（第 ' + r.urgeCount + ' 次），负责人已收到提醒');
+                this.loadMy();
+            } catch (e) { /* 错误已提示 */ }
+        },
+        askCancel(row) {
+            this.cancelOrder = row;
+            this.cancelReason = '';
+            this.cancelVisible = true;
+        },
+        async doCancel() {
+            if (!this.cancelReason) { ElementPlus.ElMessage.warning('请填写取消原因'); return; }
+            await reqPost('/api/orders/' + this.cancelOrder.id + '/cancel', { reason: this.cancelReason });
+            ElementPlus.ElMessage.success('工单已取消');
+            this.cancelVisible = false;
+            this.loadMy();
+        },
+        askAcceptFail(row) {
+            this.acceptFailOrder = row;
+            this.acceptFailReason = '';
+            this.acceptFailVisible = true;
+        },
+        async doAcceptFail() {
+            if (!this.acceptFailReason) { ElementPlus.ElMessage.warning('请填写异议理由'); return; }
+            await reqPost('/api/orders/' + this.acceptFailOrder.id + '/accept-fail', { reason: this.acceptFailReason });
+            ElementPlus.ElMessage.success('已提交异议，工单回流给工程师二次维修');
+            this.acceptFailVisible = false;
+            this.loadMy();
+        },
+        async doAccept(row) {
+            await ElementPlus.ElMessageBox.confirm(
+                '确认验收通过？通过后工单将完成归档。', '验收确认', { type: 'success' });
+            await reqPost('/api/orders/' + row.id + '/accept');
+            ElementPlus.ElMessage.success('验收通过，工单已完成');
+            this.loadMy();
+        },
+        openRate(row) {
+            this.rateOrder = row;
+            this.rateForm = { rating: row.rating || 5, comment: row.ratingComment || '' };
+            this.rateVisible = true;
+        },
+        async doRate() {
+            if (!this.rateForm.rating) { ElementPlus.ElMessage.warning('请选择服务评分'); return; }
+            await reqPost('/api/orders/' + this.rateOrder.id + '/rate', this.rateForm);
+            ElementPlus.ElMessage.success('感谢您的评价！');
+            this.rateVisible = false;
+            this.loadMy();
+        },
+        openResubmit(row) {
+            this.resubmitOrder = row;
+            this.resubmitForm = { faultDesc: row.faultDesc, location: row.location, contact: row.contact };
+            this.resubmitVisible = true;
+        },
+        async doResubmit() {
+            if (!this.resubmitForm.faultDesc) { ElementPlus.ElMessage.warning('请补充完善故障信息'); return; }
+            await reqPost('/api/orders/' + this.resubmitOrder.id + '/resubmit', this.resubmitForm);
+            ElementPlus.ElMessage.success('已重新提交，等待工程师接单');
+            this.resubmitVisible = false;
+            this.loadMy();
+        }
+    },
+    async mounted() {
+        this.loadDevices();
+        this.loadMy();
+    }
+});
+</script>
+</body>
+</html>

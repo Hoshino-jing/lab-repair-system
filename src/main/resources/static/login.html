@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>登录 - 实验室设备报修工单系统</title>
+    <link rel="stylesheet" href="/lib/element-plus.css">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<div id="app" v-cloak>
+    <div class="login-wrap">
+        <div class="login-grid"></div>
+
+        <!-- 左侧品牌展示区 -->
+        <section class="login-showcase">
+            <div class="login-brand">
+                <div class="logo-mark">⚗</div>
+                <div>
+                    <div class="brand-name">LabRepair · 智慧实验室</div>
+                    <div class="brand-sub">LABORATORY EQUIPMENT REPAIR SYSTEM</div>
+                </div>
+            </div>
+
+            <h1>让每一次报修<br><span class="hl">都有迹可循</span></h1>
+            <p class="lead">
+                从故障上报、智能定级、工程师接单，到维修实施与验收归档——
+                一套覆盖全生命周期的数字化闭环管理方案，让实验室设备管理更智慧、更高效。
+            </p>
+
+            <div class="login-features">
+                <div class="feature-item">
+                    <div class="fi">🤖</div>
+                    <div><div class="ft">AI 智能定级</div><div class="fd">通义千问 · 秒级故障判断</div></div>
+                </div>
+                <div class="feature-item">
+                    <div class="fi">🔄</div>
+                    <div><div class="ft">全流程闭环</div><div class="fd">报修到验收全程可溯</div></div>
+                </div>
+                <div class="feature-item">
+                    <div class="fi">🛡️</div>
+                    <div><div class="ft">三角色协同</div><div class="fd">权限隔离 · 数据安全</div></div>
+                </div>
+                <div class="feature-item">
+                    <div class="fi">📊</div>
+                    <div><div class="ft">数据可视化</div><div class="fd">实时看板 · 一目了然</div></div>
+                </div>
+            </div>
+
+            <a href="/screen.html" class="screen-entry">
+                <span class="se-icon">📺</span>
+                <span class="se-text"><b>数据运营大屏</b><small>点击进入 · 全屏展示实时运营数据</small></span>
+                <span class="se-arrow">→</span>
+            </a>
+
+            <div class="footer-note">© 2026 实验室设备报修工单系统 · 期末项目作品</div>
+        </section>
+
+        <!-- 右侧登录区 -->
+        <section class="login-panel">
+            <div class="login-card">
+                <h1>欢迎回来 👋</h1>
+                <div class="sub">登录您的账号，开启今日工作</div>
+
+                <el-form :model="form" @keyup.enter="doLogin">
+                    <el-form-item>
+                        <el-input v-model="form.username" placeholder="请输入登录账号" size="large" clearable>
+                            <template #prefix><span style="color:var(--brand-1)">👤</span></template>
+                        </el-input>
+                    </el-form-item>
+                    <el-form-item>
+                        <el-input v-model="form.password" type="password" placeholder="请输入登录密码"
+                                  size="large" show-password>
+                            <template #prefix><span style="color:var(--brand-1)">🔒</span></template>
+                        </el-input>
+                    </el-form-item>
+                    <el-form-item>
+                        <el-button type="primary" size="large" style="width:100%" :loading="loading" @click="doLogin">
+                            登 录
+                        </el-button>
+                    </el-form-item>
+                </el-form>
+
+                <div class="demo-accounts">
+                    <div class="da-title">演示账号 · 点击自动填充</div>
+                    <div><span class="role-tag">管理员</span><b @click="fill('admin','admin123')">admin / admin123</b></div>
+                    <div><span class="role-tag">工程师</span><b @click="fill('engineer1','123456')">engineer1</b> ·
+                        <b @click="fill('engineer2','123456')">engineer2</b> ·
+                        <b @click="fill('engineer3','123456')">engineer3</b> <span style="color:var(--text-3)">/ 123456</span></div>
+                    <div><span class="role-tag">报修人</span><b @click="fill('student','123456')">student</b> ·
+                        <b @click="fill('teacher','123456')">teacher</b> <span style="color:var(--text-3)">/ 123456</span></div>
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+
+<script src="/lib/vue.global.prod.js"></script>
+<script src="/lib/element-plus.full.min.js"></script>
+<script src="/lib/element-plus.zh-cn.min.js"></script>
+<script src="/lib/axios.min.js"></script>
+<script src="/js/common.js"></script>
+<script>
+// 登录页独立应用（不走 startApp 登录守卫）
+Vue.createApp({
+    data() {
+        return { form: { username: '', password: '' }, loading: false };
+    },
+    methods: {
+        fill(u, p) { this.form.username = u; this.form.password = p; },
+        async doLogin() {
+            if (!this.form.username || !this.form.password) {
+                ElementPlus.ElMessage.warning('请输入账号和密码');
+                return;
+            }
+            this.loading = true;
+            try {
+                // Spring Security 表单登录：form-urlencoded 提交到 /login
+                const params = new URLSearchParams();
+                params.append('username', this.form.username);
+                params.append('password', this.form.password);
+                await http.post('/login', params);
+                // 登录成功后按角色跳转
+                const me = await reqGet('/api/me');
+                location.href = { ADMIN: '/admin.html', ENGINEER: '/engineer.html', REPORTER: '/index.html' }[me.role] || '/login.html';
+            } catch (e) {
+                // 登录失败信息由失败处理器返回 code=1（已在 unwrapRes 中提示，此处登录接口特殊处理）
+            } finally {
+                this.loading = false;
+            }
+        }
+    },
+    mounted() {
+        // 已登录用户直接跳转到对应工作台
+        http.get('/api/me').then(r => {
+            if (r.data && r.data.code === 0) {
+                const role = r.data.data.role;
+                location.href = { ADMIN: '/admin.html', ENGINEER: '/engineer.html', REPORTER: '/index.html' }[role];
+            }
+        }).catch(() => {});
+    }
+}).use(ElementPlus, { locale: ElementPlusLocaleZhCn }).mount('#app');
+</script>
+</body>
+</html>

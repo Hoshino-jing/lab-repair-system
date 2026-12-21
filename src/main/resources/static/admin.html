@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>管理后台 - 实验室设备报修工单系统</title>
+    <link rel="stylesheet" href="/lib/element-plus.css">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<div id="app">
+    <page-header></page-header>
+    <div class="page-container" style="max-width:1280px">
+        <div class="page-banner">
+            <div class="banner-icon">📊</div>
+            <div class="banner-text">
+                <h2>数据驱动 · 管理驾驶舱</h2>
+                <p>全局工单监控、设备台账管理、团队绩效分析的指挥中心</p>
+            </div>
+            <div class="banner-side">
+                <div class="big">{{ summary.total || 0 }}</div>
+                <div class="cap">工单总量</div>
+            </div>
+            <a class="banner-screen-btn" href="/screen.html" target="_blank" title="全屏数据运营大屏">
+                <span style="font-size:20px">📺</span>
+                <span>数据大屏</span>
+            </a>
+        </div>
+        <el-tabs v-model="tab" @tab-change="onTabChange">
+
+            <!-- ============ 统计看板 ============ -->
+            <el-tab-pane label="统计看板" name="dash">
+                <div class="stat-cards">
+                    <div class="stat-card purple"><div class="ic">📋</div><div class="num">{{ summary.total || 0 }}</div><div class="label">工单总数</div></div>
+                    <div class="stat-card info"><div class="ic">✨</div><div class="num">{{ summary.todayNew || 0 }}</div><div class="label">今日新增</div></div>
+                    <div class="stat-card warn"><div class="ic">⏳</div><div class="num">{{ summary.pending || 0 }}</div><div class="label">待分派</div></div>
+                    <div class="stat-card info"><div class="ic">🔧</div><div class="num">{{ summary.claimed || 0 }}</div><div class="label">已接单</div></div>
+                    <div class="stat-card warn"><div class="ic">✅</div><div class="num">{{ summary.waiting || 0 }}</div><div class="label">待验收</div></div>
+                    <div class="stat-card ok"><div class="ic">🏆</div><div class="num">{{ summary.completed || 0 }}</div><div class="label">已完成</div></div>
+                    <div class="stat-card danger"><div class="ic">↩️</div><div class="num">{{ summary.rejected || 0 }}</div><div class="label">已驳回</div></div>
+                    <div class="stat-card"><div class="ic">🚫</div><div class="num">{{ summary.cancelled || 0 }}</div><div class="label">已取消</div></div>
+                    <div class="stat-card danger"><div class="ic">⚠️</div><div class="num">{{ summary.overdue || 0 }}</div><div class="label">超时预警</div></div>
+                    <div class="stat-card ok"><div class="ic">⏱️</div><div class="num">{{ summary.avgCompleteHours || 0 }}h</div><div class="label">平均完成时长</div></div>
+                    <div class="stat-card ok"><div class="ic">💯</div><div class="num">{{ summary.acceptPassRate || 0 }}%</div><div class="label">验收通过率</div></div>
+                    <div class="stat-card warn"><div class="ic">⭐</div><div class="num">{{ summary.avgRating || 0 }}★</div><div class="label">平均服务评分</div></div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+                    <el-card shadow="never"><div ref="pieChart" style="height:300px"></div></el-card>
+                    <el-card shadow="never"><div ref="barChart" style="height:300px"></div></el-card>
+                </div>
+                <el-card shadow="never" style="margin-top:16px">
+                    <template #header>
+                        <div style="display:flex;justify-content:space-between;align-items:center">
+                            <span>近 7 日新增工单趋势</span>
+                            <el-button size="small" type="primary" @click="exportCsv">导出工单报表 CSV</el-button>
+                        </div>
+                    </template>
+                    <div ref="lineChart" style="height:280px"></div>
+                </el-card>
+            </el-tab-pane>
+
+            <!-- ============ 工单管理 ============ -->
+            <el-tab-pane label="工单管理" name="orders">
+                <div style="display:flex;gap:10px;margin-bottom:12px">
+                    <el-select v-model="filterStatus" clearable placeholder="全部状态" style="width:150px" @change="loadOrders">
+                        <el-option label="待分派" value="PENDING_DISPATCH"></el-option>
+                        <el-option label="已接单" value="CLAIMED"></el-option>
+                        <el-option label="待验收" value="WAITING_ACCEPT"></el-option>
+                        <el-option label="已驳回" value="REJECTED"></el-option>
+                        <el-option label="已完成" value="COMPLETED"></el-option>
+                        <el-option label="已取消" value="CANCELLED"></el-option>
+                    </el-select>
+                    <el-input v-model="filterKeyword" placeholder="工单号/设备/报修人/联系方式" style="width:260px"
+                              clearable @keyup.enter="loadOrders"/>
+                    <el-button type="primary" @click="loadOrders">查询</el-button>
+                    <el-button type="warning" plain @click="judgePriority">AI 补判等级</el-button>
+                </div>
+                <el-table :data="orders" stripe v-loading="loadingOrders">
+                    <el-table-column prop="orderNo" label="工单编号" width="115"></el-table-column>
+                    <el-table-column label="等级" width="80">
+                        <template #default="{row}">
+                            <el-tag v-if="row.priority" :type="priorityTag(row.priority)" size="small" effect="dark">
+                                {{ row.priority }}
+                            </el-tag>
+                            <span v-else>-</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="设备" min-width="150" show-overflow-tooltip>
+                        <template #default="{row}">{{ row.deviceCode }} · {{ row.deviceName }}</template>
+                    </el-table-column>
+                    <el-table-column prop="reporterName" label="报修人" width="90"></el-table-column>
+                    <el-table-column label="状态" width="120">
+                        <template #default="{row}">
+                            <el-tag :type="statusTag(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+                            <span v-if="row.overdue" class="overdue-tag">超时</span>
+                            <div style="margin-top:3px" v-if="row.urgeCount || row.transferCount">
+                                <span v-if="row.urgeCount" class="urge-badge">催办×{{ row.urgeCount }}</span>
+                                <span v-if="row.transferCount" class="transfer-badge">转派×{{ row.transferCount }}</span>
+                            </div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="engineerName" label="工程师" width="90">
+                        <template #default="{row}">{{ row.engineerName || '-' }}</template>
+                    </el-table-column>
+                    <el-table-column label="评价" width="80">
+                        <template #default="{row}">
+                            <span v-if="row.rating" class="rating-stars">★{{ row.rating }}</span>
+                            <span v-else class="log-line">-</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="createTime" label="提交时间" width="160"></el-table-column>
+                    <el-table-column label="操作" width="350" fixed="right">
+                        <template #default="{row}">
+                            <el-button size="small" @click="openDetail(row.id)">详情</el-button>
+                            <el-button v-if="['PENDING_DISPATCH','CLAIMED','WAITING_ACCEPT'].includes(row.status)"
+                                       size="small" type="warning" plain @click="urgeOrder(row)">催办</el-button>
+                            <el-button v-if="row.status === 'PENDING_DISPATCH'" size="small" type="success"
+                                       plain @click="smartDispatch(row)">智能分派</el-button>
+                            <el-button v-if="row.status === 'PENDING_DISPATCH'" size="small" type="primary"
+                                       plain @click="openDispatch(row)">手动分派</el-button>
+                            <el-button v-if="['PENDING_DISPATCH','CLAIMED','WAITING_ACCEPT','REJECTED'].includes(row.status)"
+                                       size="small" type="danger" plain @click="askForceCancel(row)">强制取消</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <el-pagination style="margin-top:12px;justify-content:flex-end"
+                               layout="total, prev, pager, next"
+                               :total="orderTotal" :page-size="orderSize" :current-page="orderPage"
+                               @current-change="p => { orderPage = p; loadOrders(); }"></el-pagination>
+            </el-tab-pane>
+
+            <!-- ============ 设备台账 ============ -->
+            <el-tab-pane label="设备台账" name="devices">
+                <div style="display:flex;gap:10px;margin-bottom:12px;align-items:center">
+                    <el-input v-model="deviceKeyword" placeholder="编号/名称/分类/位置" style="width:240px"
+                              clearable @keyup.enter="loadDevices"></el-input>
+                    <button class="el-button el-button--primary" @click="loadDevices">查询</button>
+                    <button class="el-button el-button--success is-plain" @click="openDevice(null)">+ 新增设备</button>
+                </div>
+                <el-table :data="devices" stripe v-loading="loadingDevices">
+                    <el-table-column prop="deviceCode" label="设备编号" width="120"></el-table-column>
+                    <el-table-column prop="deviceName" label="设备名称" min-width="130"></el-table-column>
+                    <el-table-column prop="category" label="分类" width="100"></el-table-column>
+                    <el-table-column prop="location" label="位置" width="120" show-overflow-tooltip></el-table-column>
+                    <el-table-column prop="purchaseInfo" label="购置信息" min-width="160" show-overflow-tooltip></el-table-column>
+                    <el-table-column label="维保周期" width="90">
+                        <template #default="{row}">{{ row.maintenanceCycleMonths ? row.maintenanceCycleMonths + ' 个月' : '-' }}</template>
+                    </el-table-column>
+                    <el-table-column prop="ownerDept" label="归属" width="130" show-overflow-tooltip></el-table-column>
+                    <el-table-column label="状态" width="80">
+                        <template #default="{row}">
+                            <el-tag :type="row.status === 'NORMAL' ? 'success' : 'danger'" size="small">
+                                {{ row.status === 'NORMAL' ? '正常' : '报废' }}
+                            </el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="130" fixed="right">
+                        <template #default="{row}">
+                            <el-button size="small" @click="openDevice(row)">编辑</el-button>
+                            <el-button size="small" type="danger" plain @click="delDevice(row)">删除</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </el-tab-pane>
+
+            <!-- ============ 人员管理 ============ -->
+            <el-tab-pane label="人员管理" name="users">
+                <div style="display:flex;gap:10px;margin-bottom:12px">
+                    <el-select v-model="userRoleFilter" clearable placeholder="全部角色" style="width:150px" @change="loadUsers">
+                        <el-option label="管理员" value="ADMIN"></el-option>
+                        <el-option label="维修工程师" value="ENGINEER"></el-option>
+                        <el-option label="报修人员" value="REPORTER"></el-option>
+                    </el-select>
+                    <el-button type="success" plain @click="openUser(null)">新增账号</el-button>
+                </div>
+                <el-table :data="users" stripe v-loading="loadingUsers">
+                    <el-table-column prop="id" label="ID" width="60"></el-table-column>
+                    <el-table-column prop="username" label="登录账号" width="120"></el-table-column>
+                    <el-table-column prop="realName" label="姓名" width="110"></el-table-column>
+                    <el-table-column label="角色" width="110">
+                        <template #default="{row}">
+                            <el-tag size="small" :type="{ADMIN:'danger',ENGINEER:'primary',REPORTER:'success'}[row.role]">
+                                {{ {ADMIN:'管理员',ENGINEER:'维修工程师',REPORTER:'报修人员'}[row.role] }}
+                            </el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="phone" label="联系电话" width="130"></el-table-column>
+                    <el-table-column prop="responsibleCategories" label="负责设备分类" min-width="140">
+                        <template #default="{row}">{{ row.responsibleCategories || '-' }}</template>
+                    </el-table-column>
+                    <el-table-column prop="responsibleArea" label="负责区域" width="100">
+                        <template #default="{row}">{{ row.responsibleArea || '-' }}</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="80">
+                        <template #default="{row}">
+                            <el-switch :model-value="row.enabled" @change="v => toggleUser(row, v)"></el-switch>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <div class="page-tip">新增账号默认密码 123456；停用账号后无法登录。工程师负责分类用于预设规则自动分派。</div>
+            </el-tab-pane>
+
+            <!-- ============ 超时预警 ============ -->
+            <el-tab-pane label="超时预警" name="overdue">
+                <div style="display:flex;gap:10px;margin-bottom:12px;align-items:center">
+                    <el-button type="warning" @click="runTimeoutCheck" :loading="checking">立即执行超时检测</el-button>
+                    <span class="log-line" v-if="lastCheck">上次手动检测：{{ lastCheck }}，新标记 {{ lastMarked }} 张</span>
+                    <span class="log-line" v-else>系统每 60 秒自动检测一次（待分派超 30 分钟 / 已接单超 120 分钟）</span>
+                </div>
+                <el-table :data="overdueOrders" stripe v-loading="loadingOverdue">
+                    <el-table-column prop="orderNo" label="工单编号" width="115"></el-table-column>
+                    <el-table-column label="设备" min-width="150">
+                        <template #default="{row}">{{ row.deviceCode }} · {{ row.deviceName }}</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="100">
+                        <template #default="{row}">
+                            <el-tag :type="statusTag(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="engineerName" label="工程师" width="90">
+                        <template #default="{row}">{{ row.engineerName || '-' }}</template>
+                    </el-table-column>
+                    <el-table-column prop="reporterName" label="报修人" width="90"></el-table-column>
+                    <el-table-column prop="createTime" label="提交时间" width="160"></el-table-column>
+                    <el-table-column prop="updateTime" label="最近变更" width="160"></el-table-column>
+                    <el-table-column label="操作" width="100" fixed="right">
+                        <template #default="{row}">
+                            <el-button size="small" @click="openDetail(row.id)">详情</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </el-tab-pane>
+
+            <!-- ============ 保养提醒 ============ -->
+            <el-tab-pane label="保养提醒" name="maintenance">
+                <div class="maint-summary">
+                    <div class="maint-sum-card danger"><div class="num">{{ maintSummary.overdue || 0 }}</div><div class="cap">已逾期</div></div>
+                    <div class="maint-sum-card warn"><div class="num">{{ maintSummary.dueSoon || 0 }}</div><div class="cap">7天内到期</div></div>
+                    <div class="maint-sum-card info"><div class="num">{{ maintSummary.total || 0 }}</div><div class="cap">纳入维保设备</div></div>
+                </div>
+                <div style="display:flex;gap:10px;margin:12px 0;align-items:center">
+                    <el-radio-group v-model="maintFilter" @change="loadMaintenance">
+                        <el-radio-button label="ALL">全部</el-radio-button>
+                        <el-radio-button label="OVERDUE">已逾期</el-radio-button>
+                        <el-radio-button label="DUE">即将到期</el-radio-button>
+                    </el-radio-group>
+                    <span class="log-line">依据设备台账「维保周期」自动计算下次应维保日期</span>
+                </div>
+                <el-table :data="filteredMaintenance" stripe v-loading="loadingMaint">
+                    <el-table-column prop="deviceCode" label="设备编号" width="120"></el-table-column>
+                    <el-table-column prop="deviceName" label="设备名称" min-width="130"></el-table-column>
+                    <el-table-column prop="category" label="分类" width="100"></el-table-column>
+                    <el-table-column prop="location" label="位置" width="120" show-overflow-tooltip></el-table-column>
+                    <el-table-column prop="ownerDept" label="归属" width="120" show-overflow-tooltip></el-table-column>
+                    <el-table-column label="维保周期" width="90">
+                        <template #default="{row}">{{ row.cycleMonths }} 个月</template>
+                    </el-table-column>
+                    <el-table-column label="上次维保" width="120">
+                        <template #default="{row}">{{ row.lastMaintenanceDate || '-' }}</template>
+                    </el-table-column>
+                    <el-table-column label="下次应维保" width="120">
+                        <template #default="{row}">{{ row.dueDate }}</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="110">
+                        <template #default="{row}">
+                            <el-tag :type="row.level === 'OVERDUE' ? 'danger' : (row.level === 'DUE' ? 'warning' : 'success')" size="small">
+                                {{ row.level === 'OVERDUE' ? '已逾期 ' + Math.abs(row.daysRemaining) + ' 天' : (row.level === 'DUE' ? row.daysRemaining + ' 天内' : '正常') }}
+                            </el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="100" fixed="right">
+                        <template #default="{row}">
+                            <el-button size="small" type="primary" plain @click="openMaintain(row)">登记维保</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </el-tab-pane>
+
+            <!-- ============ 操作审计 ============ -->
+            <el-tab-pane label="操作审计" name="audit">
+                <div style="display:flex;gap:10px;margin-bottom:12px">
+                    <el-input v-model="auditKeyword" placeholder="操作人/详情关键字" style="width:220px" clearable
+                              @keyup.enter="loadAudit"/>
+                    <el-select v-model="auditAction" clearable placeholder="全部操作" style="width:150px" @change="loadAudit">
+                        <el-option v-for="(label,key) in auditActions" :key="key" :label="label" :value="key"></el-option>
+                    </el-select>
+                    <el-input v-model="auditOrderNo" placeholder="工单编号" style="width:160px" clearable
+                              @keyup.enter="loadAudit"/>
+                    <el-button type="primary" @click="loadAudit">查询</el-button>
+                </div>
+                <el-table :data="auditLogs" stripe v-loading="loadingAudit">
+                    <el-table-column prop="id" label="ID" width="70"></el-table-column>
+                    <el-table-column label="操作类型" width="120">
+                        <template #default="{row}">
+                            <el-tag size="small" :type="actionTag(row.action)">{{ auditActions[row.action] || row.action }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="operatorName" label="操作人" width="110"></el-table-column>
+                    <el-table-column prop="detail" label="操作详情" min-width="300" show-overflow-tooltip></el-table-column>
+                    <el-table-column label="状态流转" width="180">
+                        <template #default="{row}">
+                            <span v-if="row.fromStatus">{{ statusLabel(row.fromStatus) }} → {{ statusLabel(row.toStatus) }}</span>
+                            <span v-else class="log-line">-</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="操作时间" width="165">
+                        <template #default="{row}">{{ fmt(row.createTime) }}</template>
+                    </el-table-column>
+                    <el-table-column label="关联工单" width="120">
+                        <template #default="{row}">
+                            <el-link type="primary" :underline="false" @click="openDetail(row.orderId)">#{{ row.orderId }}</el-link>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <el-pagination style="margin-top:12px;justify-content:flex-end"
+                               layout="total, prev, pager, next"
+                               :total="auditTotal" :page-size="auditSize" :current-page="auditPage"
+                               @current-change="p => { auditPage = p; loadAudit(); }"></el-pagination>
+            </el-tab-pane>
+
+            <!-- ============ 通知记录 ============ -->
+            <el-tab-pane label="通知记录" name="notify">
+                <el-table :data="notifications" stripe v-loading="loadingNotify">
+                    <el-table-column prop="id" label="ID" width="70"></el-table-column>
+                    <el-table-column prop="title" label="标题" width="140"></el-table-column>
+                    <el-table-column prop="content" label="推送内容" min-width="280" show-overflow-tooltip></el-table-column>
+                    <el-table-column prop="type" label="事件类型" width="150"></el-table-column>
+                    <el-table-column prop="orderNo" label="工单编号" width="115"></el-table-column>
+                    <el-table-column label="推送对象" width="110">
+                        <template #default="{row}">{{ userName(row.targetUserId) }}</template>
+                    </el-table-column>
+                    <el-table-column prop="createTime" label="推送时间" width="160"></el-table-column>
+                </el-table>
+                <el-pagination style="margin-top:12px;justify-content:flex-end"
+                               layout="total, prev, pager, next"
+                               :total="notifyTotal" :page-size="notifySize" :current-page="notifyPage"
+                               @current-change="p => { notifyPage = p; loadNotifications(); }"></el-pagination>
+            </el-tab-pane>
+        </el-tabs>
+    </div>
+
+    <!-- 工单详情 -->
+    <order-detail-dialog v-model="detailVisible" :order-id="detailId"></order-detail-dialog>
+
+    <!-- 手动分派 -->
+    <el-dialog v-model="dispatchVisible" title="手动分派工单" width="520px">
+        <el-descriptions :column="1" border size="small" style="margin-bottom:14px">
+            <el-descriptions-item label="工单">{{ dispatchOrder ? dispatchOrder.orderNo : '' }}</el-descriptions-item>
+            <el-descriptions-item label="设备">
+                {{ dispatchOrder ? dispatchOrder.deviceCode + ' · ' + dispatchOrder.deviceName : '' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="分类">{{ dispatchOrder && dispatchOrder.category ? dispatchOrder.category : '未知分类' }}</el-descriptions-item>
+        </el-descriptions>
+        <div class="recommend-title">
+            <span>🤖 智能推荐</span>
+            <el-button size="small" type="success" plain @click="doSmartDispatchInDialog">一键智能分派给最佳人选</el-button>
+        </div>
+        <div class="recommend-list" v-loading="loadingRecommend">
+            <div v-for="(e,idx) in recommendations" :key="e.id"
+                 class="recommend-item" :class="{ 'is-best': idx === 0 }"
+                 @click="dispatchEngineerId = e.id">
+                <div class="ri-rank">{{ idx === 0 ? '🥇' : (idx === 1 ? '🥈' : (idx === 2 ? '🥉' : '#' + (idx+1))) }}</div>
+                <div class="ri-body">
+                    <div class="ri-name">{{ e.realName }} <span class="ri-score">匹配 {{ e.score }} 分</span></div>
+                    <div class="ri-reasons">
+                        <span v-for="(r,i) in e.reasons" :key="i" class="ri-reason">{{ r }}</span>
+                    </div>
+                </div>
+                <div class="ri-check" :class="{ checked: dispatchEngineerId === e.id }">
+                    {{ dispatchEngineerId === e.id ? '✓' : '' }}
+                </div>
+            </div>
+            <el-empty v-if="recommendations.length === 0 && !loadingRecommend" description="暂无可用工程师" :image-size="50"/>
+        </div>
+        <div style="margin-top:12px">
+            <el-select v-model="dispatchEngineerId" placeholder="或手动选择维修工程师" style="width:100%">
+                <el-option v-for="e in engineers" :key="e.id" :value="e.id"
+                           :label="e.realName + '（负责：' + (e.responsibleCategories || '-') + '）'"></el-option>
+            </el-select>
+        </div>
+        <template #footer>
+            <el-button @click="dispatchVisible = false">返回</el-button>
+            <el-button type="primary" @click="doDispatch">确认分派</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 登记维保 -->
+    <el-dialog v-model="maintainVisible" title="登记设备维保" width="460px">
+        <template v-if="maintainDevice">
+            <el-descriptions :column="1" border size="small" style="margin-bottom:14px">
+                <el-descriptions-item label="设备">{{ maintainDevice.deviceCode + ' · ' + maintainDevice.deviceName }}</el-descriptions-item>
+                <el-descriptions-item label="维保周期">{{ maintainDevice.cycleMonths }} 个月</el-descriptions-item>
+            </el-descriptions>
+            <el-form label-width="90px">
+                <el-form-item label="维保日期">
+                    <el-date-picker v-model="maintainForm.maintainDate" type="date" value-format="YYYY-MM-DD"
+                                    placeholder="选择维保日期" style="width:100%"></el-date-picker>
+                </el-form-item>
+                <el-form-item label="维保人">
+                    <el-input v-model="maintainForm.operatorName" placeholder="默认当前管理员"></el-input>
+                </el-form-item>
+                <el-form-item label="维保内容">
+                    <el-input v-model="maintainForm.content" type="textarea" :rows="3"
+                              placeholder="如：常规校准、更换耗材、安全检查等"/>
+                </el-form-item>
+            </el-form>
+        </template>
+        <template #footer>
+            <el-button @click="maintainVisible = false">返回</el-button>
+            <el-button type="primary" @click="doMaintain">确认登记</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 强制取消 -->
+    <el-dialog v-model="forceCancelVisible" title="异常工单干预 · 强制取消" width="460px">
+        <el-input v-model="forceCancelReason" type="textarea" :rows="3"
+                  placeholder="请填写强制取消原因，将通知报修人与工程师"/>
+        <template #footer>
+            <el-button @click="forceCancelVisible = false">返回</el-button>
+            <el-button type="danger" @click="doForceCancel">确认强制取消</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 新增/编辑设备 -->
+    <el-dialog v-model="deviceVisible" :title="deviceForm.id ? '编辑设备' : '新增设备'" width="560px">
+        <el-form :model="deviceForm" label-width="100px">
+            <el-form-item label="设备编号">
+                <el-input v-model="deviceForm.deviceCode" placeholder="如 SB-2024-010"></el-input>
+            </el-form-item>
+            <el-form-item label="设备名称">
+                <el-input v-model="deviceForm.deviceName"></el-input>
+            </el-form-item>
+            <el-form-item label="设备分类">
+                <el-select v-model="deviceForm.category" placeholder="选择或输入" filterable allow-create style="width:100%">
+                    <el-option v-for="c in ['光学仪器','分析仪器','机床','电子设备','计算机设备','其他']" :key="c" :label="c" :value="c"></el-option>
+                </el-select>
+            </el-form-item>
+            <el-form-item label="实验室位置">
+                <el-input v-model="deviceForm.location" placeholder="如 实验楼A-301"></el-input>
+            </el-form-item>
+            <el-form-item label="购置信息">
+                <el-input v-model="deviceForm.purchaseInfo" placeholder="如 2024-06 购入，单价 2.5 万"></el-input>
+            </el-form-item>
+            <el-form-item label="维保周期(月)">
+                <el-input-number v-model="deviceForm.maintenanceCycleMonths" :min="1" :max="120"></el-input-number>
+            </el-form-item>
+            <el-form-item label="归属">
+                <el-input v-model="deviceForm.ownerDept" placeholder="如 光电学院"></el-input>
+            </el-form-item>
+            <el-form-item label="设备状态">
+                <el-radio-group v-model="deviceForm.status">
+                    <el-radio label="NORMAL">正常</el-radio>
+                    <el-radio label="SCRAPPED">已报废</el-radio>
+                </el-radio-group>
+            </el-form-item>
+        </el-form>
+        <template #footer>
+            <el-button @click="deviceVisible = false">返回</el-button>
+            <el-button type="primary" @click="saveDevice">保存</el-button>
+        </template>
+    </el-dialog>
+
+    <!-- 新增账号 -->
+    <el-dialog v-model="userVisible" title="新增账号" width="520px">
+        <el-form :model="userForm" label-width="110px">
+            <el-form-item label="登录账号">
+                <el-input v-model="userForm.username"></el-input>
+            </el-form-item>
+            <el-form-item label="初始密码">
+                <el-input v-model="userForm.password" placeholder="默认 123456"></el-input>
+            </el-form-item>
+            <el-form-item label="姓名">
+                <el-input v-model="userForm.realName"></el-input>
+            </el-form-item>
+            <el-form-item label="角色">
+                <el-select v-model="userForm.role" style="width:100%">
+                    <el-option label="报修人员（学生/教师）" value="REPORTER"></el-option>
+                    <el-option label="维修工程师" value="ENGINEER"></el-option>
+                    <el-option label="管理员" value="ADMIN"></el-option>
+                </el-select>
+            </el-form-item>
+            <el-form-item label="联系电话">
+                <el-input v-model="userForm.phone"></el-input>
+            </el-form-item>
+            <template v-if="userForm.role === 'ENGINEER'">
+                <el-form-item label="负责设备分类">
+                    <el-select v-model="userForm.responsibleCategories" multiple placeholder="可多选" style="width:100%">
+                        <el-option v-for="c in ['光学仪器','分析仪器','机床','电子设备','计算机设备','其他']" :key="c" :label="c" :value="c"></el-option>
+                    </el-select>
+                </el-form-item>
+                <el-form-item label="负责区域">
+                    <el-input v-model="userForm.responsibleArea" placeholder="如 实验楼A"></el-input>
+                </el-form-item>
+            </template>
+        </el-form>
+        <template #footer>
+            <el-button @click="userVisible = false">返回</el-button>
+            <el-button type="primary" @click="saveUser">保存</el-button>
+        </template>
+    </el-dialog>
+</div>
+
+<script src="/lib/vue.global.prod.js"></script>
+<script src="/lib/element-plus.full.min.js"></script>
+<script src="/lib/element-plus.zh-cn.min.js"></script>
+<script src="/lib/axios.min.js"></script>
+<script src="/lib/echarts.min.js"></script>
+<script src="/js/common.js"></script>
+<script>
+startApp('ADMIN', {
+    data() {
+        return {
+            tab: 'dash',
+            summary: {},
+            // 工单管理
+            orders: [], orderTotal: 0, orderPage: 1, orderSize: 10,
+            filterStatus: '', filterKeyword: '', loadingOrders: false,
+            // 设备台账
+            devices: [], deviceKeyword: '', loadingDevices: false,
+            deviceVisible: false,
+            deviceForm: { id: null, deviceCode: '', deviceName: '', category: '', location: '', purchaseInfo: '', maintenanceCycleMonths: 12, ownerDept: '', status: 'NORMAL' },
+            // 人员管理
+            users: [], userRoleFilter: '', loadingUsers: false, userVisible: false,
+            userForm: { username: '', password: '', realName: '', role: 'ENGINEER', phone: '', responsibleCategories: [], responsibleArea: '' },
+            userMap: {},
+            // 超时预警
+            overdueOrders: [], loadingOverdue: false, checking: false, lastCheck: '', lastMarked: 0,
+            // 通知记录
+            notifications: [], notifyTotal: 0, notifyPage: 1, notifySize: 10, loadingNotify: false,
+            // 保养提醒
+            maintenance: [], maintSummary: {}, maintFilter: 'ALL', loadingMaint: false,
+            maintainVisible: false, maintainDevice: null, maintainForm: { maintainDate: '', operatorName: '', content: '' },
+            // 智能派单
+            recommendations: [], loadingRecommend: false,
+            // 操作审计
+            auditLogs: [], auditTotal: 0, auditPage: 1, auditSize: 10, loadingAudit: false,
+            auditKeyword: '', auditAction: '', auditOrderNo: '', auditActions: {},
+            // 通用
+            detailVisible: false, detailId: null,
+            dispatchVisible: false, dispatchOrder: null, dispatchEngineerId: null, engineers: [],
+            forceCancelVisible: false, forceCancelOrder: null, forceCancelReason: ''
+        };
+    },
+    computed: {
+        filteredMaintenance() {
+            if (this.maintFilter === 'ALL') return this.maintenance;
+            return this.maintenance.filter(m => m.level === this.maintFilter);
+        }
+    },
+    methods: {
+        fmt, statusLabel, statusTag,
+        priorityTag(p) {
+            return { P0: 'danger', P1: 'warning', P2: 'primary', P3: 'info' }[p] || 'info';
+        },
+        userName(id) { const u = this.userMap[id]; return u ? u.realName + '（' + u.username + '）' : id; },
+
+        // ===== 看板 =====
+        async loadDash() {
+            this.summary = await reqGet('/api/stats/summary');
+            const category = await reqGet('/api/stats/category');
+            const trend = await reqGet('/api/stats/trend');
+            this.$nextTick(() => {
+                this.renderPie();
+                this.renderBar(category);
+                this.renderLine(trend);
+            });
+        },
+        renderPie() {
+            const el = this.$refs.pieChart;
+            const chart = echarts.init(el);
+            const byStatus = this.summary.byStatus || {};
+            const data = Object.keys(STATUS_MAP)
+                .filter(k => byStatus[k])
+                .map(k => ({ name: STATUS_MAP[k].label, value: byStatus[k] }));
+            chart.setOption({
+                backgroundColor: 'transparent',
+                color: ['#5b7cfa', '#22d3ee', '#a78bfa', '#34d399', '#fbbf24', '#fb7185'],
+                title: { text: '工单状态分布', left: 'center', textStyle: { fontSize: 14, color: '#e8eefc' } },
+                tooltip: { trigger: 'item', backgroundColor: '#121a30', borderColor: '#2b3654', textStyle: { color: '#e8eefc' } },
+                legend: { bottom: 0, textStyle: { color: '#9fb0d0' } },
+                series: [{ type: 'pie', radius: ['38%', '66%'], data,
+                    label: { formatter: '{b}: {c}', color: '#c3cee6' },
+                    itemStyle: { borderColor: '#121a30', borderWidth: 2, borderRadius: 5 } }]
+            });
+            window.addEventListener('resize', () => chart.resize());
+        },
+        renderBar(category) {
+            const el = this.$refs.barChart;
+            const chart = echarts.init(el);
+            const entries = Object.entries(category || {}).sort((a, b) => b[1] - a[1]);
+            chart.setOption({
+                backgroundColor: 'transparent',
+                title: { text: '设备分类报修分布', left: 'center', textStyle: { fontSize: 14, color: '#e8eefc' } },
+                tooltip: { trigger: 'axis', backgroundColor: '#121a30', borderColor: '#2b3654', textStyle: { color: '#e8eefc' } },
+                grid: { left: 40, right: 20, bottom: 30, top: 50 },
+                xAxis: { type: 'category', data: entries.map(e => e[0]), axisLabel: { interval: 0, color: '#9fb0d0' }, axisLine: { lineStyle: { color: '#2b3654' } } },
+                yAxis: { type: 'value', minInterval: 1, axisLabel: { color: '#9fb0d0' }, splitLine: { lineStyle: { color: 'rgba(124,140,190,.12)' } } },
+                series: [{ type: 'bar', data: entries.map(e => e[1]), barMaxWidth: 40,
+                    itemStyle: { borderRadius: [6, 6, 0, 0], color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+                        colorStops: [{ offset: 0, color: '#7c5cff' }, { offset: 1, color: '#4f7cff' }] } } }]
+            });
+            window.addEventListener('resize', () => chart.resize());
+        },
+        renderLine(trend) {
+            const el = this.$refs.lineChart;
+            const chart = echarts.init(el);
+            chart.setOption({
+                backgroundColor: 'transparent',
+                tooltip: { trigger: 'axis', backgroundColor: '#121a30', borderColor: '#2b3654', textStyle: { color: '#e8eefc' } },
+                grid: { left: 40, right: 20, bottom: 30, top: 30 },
+                xAxis: { type: 'category', data: trend.map(t => t.date), axisLabel: { color: '#9fb0d0' }, axisLine: { lineStyle: { color: '#2b3654' } } },
+                yAxis: { type: 'value', minInterval: 1, axisLabel: { color: '#9fb0d0' }, splitLine: { lineStyle: { color: 'rgba(124,140,190,.12)' } } },
+                series: [{ type: 'line', data: trend.map(t => t.count), smooth: true, symbolSize: 8,
+                    lineStyle: { width: 3, color: '#22d3ee', shadowColor: 'rgba(34,211,238,.5)', shadowBlur: 10 },
+                    itemStyle: { color: '#22d3ee', borderColor: '#121a30', borderWidth: 2 },
+                    areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+                        colorStops: [{ offset: 0, color: 'rgba(34,211,238,.4)' }, { offset: 1, color: 'rgba(34,211,238,.02)' }] } } }]
+            });
+            window.addEventListener('resize', () => chart.resize());
+        },
+        exportCsv() { window.open('/api/admin/export'); },
+
+        // ===== 工单管理 =====
+        async loadOrders() {
+            this.loadingOrders = true;
+            try {
+                const p = await reqGet('/api/admin/orders', {
+                    status: this.filterStatus || undefined,
+                    keyword: this.filterKeyword || undefined,
+                    page: this.orderPage, size: this.orderSize
+                });
+                this.orders = p.records;
+                this.orderTotal = p.total;
+            } finally { this.loadingOrders = false; }
+        },
+        async judgePriority() {
+            try {
+                const r = await reqPost('/api/admin/orders/judge-priority');
+                ElementPlus.ElMessage.success(`补判完成：共 ${r.total} 条，成功 ${r.success} 条，失败 ${r.failed} 条`);
+                this.loadOrders();
+            } catch (e) { /* 错误已提示 */ }
+        },
+        openDetail(id) { this.detailId = id; this.detailVisible = true; },
+        async urgeOrder(row) {
+            await ElementPlus.ElMessageBox.confirm(
+                '确认催办工单 ' + row.orderNo + '？系统将提醒' +
+                (row.status === 'PENDING_DISPATCH' ? '全部工程师与管理员' : '负责工程师与管理员') + '尽快处理。',
+                '工单催办', { type: 'warning' });
+            try {
+                const r = await reqPost('/api/orders/' + row.id + '/urge');
+                ElementPlus.ElMessage.success('已催办（第 ' + r.urgeCount + ' 次），负责人已收到提醒');
+                this.loadOrders();
+            } catch (e) { /* 错误已提示 */ }
+        },
+        async openDispatch(row) {
+            this.dispatchOrder = row;
+            this.engineers = await reqGet('/api/admin/engineers');
+            this.dispatchEngineerId = null;
+            this.dispatchVisible = true;
+            this.loadRecommend(row.id);
+        },
+        async loadRecommend(orderId) {
+            this.loadingRecommend = true;
+            try { this.recommendations = await reqGet('/api/admin/orders/' + orderId + '/recommend'); }
+            finally { this.loadingRecommend = false; }
+        },
+        async smartDispatch(row) {
+            try {
+                await ElementPlus.ElMessageBox.confirm(
+                    '系统将按「负责分类 + 负责区域 + 当前负载」自动选出最佳工程师并立即分派，是否继续？',
+                    '智能分派', { type: 'success' });
+                const r = await reqPost('/api/admin/orders/' + row.id + '/smart-dispatch');
+                ElementPlus.ElMessage.success('已智能分派给 ' + r.realName + '（匹配 ' + r.score + ' 分）');
+                this.loadOrders();
+            } catch (e) { /* 取消或错误已提示 */ }
+        },
+        async doSmartDispatchInDialog() {
+            if (!this.dispatchOrder) return;
+            const r = await reqPost('/api/admin/orders/' + this.dispatchOrder.id + '/smart-dispatch');
+            ElementPlus.ElMessage.success('已智能分派给 ' + r.realName + '（匹配 ' + r.score + ' 分）');
+            this.dispatchVisible = false;
+            this.loadOrders();
+        },
+        async doDispatch() {
+            if (!this.dispatchEngineerId) { ElementPlus.ElMessage.warning('请选择维修工程师'); return; }
+            await reqPost('/api/admin/orders/' + this.dispatchOrder.id + '/dispatch', { engineerId: this.dispatchEngineerId });
+            ElementPlus.ElMessage.success('分派成功，已通知工程师');
+            this.dispatchVisible = false;
+            this.loadOrders();
+        },
+        askForceCancel(row) {
+            this.forceCancelOrder = row;
+            this.forceCancelReason = '';
+            this.forceCancelVisible = true;
+        },
+        async doForceCancel() {
+            if (!this.forceCancelReason) { ElementPlus.ElMessage.warning('请填写强制取消原因'); return; }
+            await reqPost('/api/admin/orders/' + this.forceCancelOrder.id + '/force-cancel', { reason: this.forceCancelReason });
+            ElementPlus.ElMessage.success('已强制取消');
+            this.forceCancelVisible = false;
+            this.loadOrders();
+        },
+
+        // ===== 设备台账 =====
+        async loadDevices() {
+            this.loadingDevices = true;
+            try { this.devices = await reqGet('/api/admin/devices', { keyword: this.deviceKeyword || undefined }); }
+            finally { this.loadingDevices = false; }
+        },
+        openDevice(row) {
+            this.deviceForm = row ? { ...row } : { id: null, deviceCode: '', deviceName: '', category: '', location: '', purchaseInfo: '', maintenanceCycleMonths: 12, ownerDept: '', status: 'NORMAL' };
+            this.deviceVisible = true;
+        },
+        async saveDevice() {
+            if (!this.deviceForm.deviceCode || !this.deviceForm.deviceName || !this.deviceForm.category) {
+                ElementPlus.ElMessage.warning('编号、名称、分类为必填项');
+                return;
+            }
+            if (this.deviceForm.id) {
+                await reqPut('/api/admin/devices/' + this.deviceForm.id, this.deviceForm);
+            } else {
+                await reqPost('/api/admin/devices', this.deviceForm);
+            }
+            ElementPlus.ElMessage.success('保存成功');
+            this.deviceVisible = false;
+            this.loadDevices();
+        },
+        async delDevice(row) {
+            await ElementPlus.ElMessageBox.confirm('确认删除设备【' + row.deviceCode + '】？历史工单中的快照信息不受影响。', '删除确认', { type: 'warning' });
+            await reqDelete('/api/admin/devices/' + row.id);
+            ElementPlus.ElMessage.success('已删除');
+            this.loadDevices();
+        },
+
+        // ===== 人员管理 =====
+        async loadUsers() {
+            this.loadingUsers = true;
+            try {
+                this.users = await reqGet('/api/admin/users', { role: this.userRoleFilter || undefined });
+                this.userMap = {};
+                this.users.forEach(u => { this.userMap[u.id] = u; });
+            } finally { this.loadingUsers = false; }
+        },
+        openUser() {
+            this.userForm = { username: '', password: '', realName: '', role: 'ENGINEER', phone: '', responsibleCategories: [], responsibleArea: '' };
+            this.userVisible = true;
+        },
+        async saveUser() {
+            if (!this.userForm.username || !this.userForm.realName) {
+                ElementPlus.ElMessage.warning('账号、姓名为必填项');
+                return;
+            }
+            const body = { ...this.userForm, responsibleCategories: this.userForm.role === 'ENGINEER' ? this.userForm.responsibleCategories.join(',') : null };
+            await reqPost('/api/admin/users', body);
+            ElementPlus.ElMessage.success('账号已创建，初始密码 ' + (this.userForm.password || '123456'));
+            this.userVisible = false;
+            this.loadUsers();
+        },
+        async toggleUser(row, enabled) {
+            await reqPut('/api/admin/users/' + row.id + '/status?enabled=' + enabled);
+            ElementPlus.ElMessage.success(enabled ? '已启用' : '已停用');
+            this.loadUsers();
+        },
+
+        // ===== 超时预警 =====
+        async loadOverdue() {
+            this.loadingOverdue = true;
+            try { this.overdueOrders = await reqGet('/api/admin/overdue'); }
+            finally { this.loadingOverdue = false; }
+        },
+        async runTimeoutCheck() {
+            this.checking = true;
+            try {
+                const r = await reqPost('/api/admin/timeout/check');
+                this.lastCheck = r.checkTime;
+                this.lastMarked = r.marked;
+                ElementPlus.ElMessage.success('检测完成，本次新标记超时工单 ' + r.marked + ' 张');
+                this.loadOverdue();
+            } finally { this.checking = false; }
+        },
+
+        // ===== 通知记录 =====
+        async loadNotifications() {
+            this.loadingNotify = true;
+            try {
+                const p = await reqGet('/api/admin/notifications', { page: this.notifyPage, size: this.notifySize });
+                this.notifications = p.records;
+                this.notifyTotal = p.total;
+            } finally { this.loadingNotify = false; }
+        },
+
+        // ===== 保养提醒 =====
+        async loadMaintenance() {
+            this.loadingMaint = true;
+            try {
+                this.maintenance = await reqGet('/api/admin/maintenance/due');
+                this.maintSummary = await reqGet('/api/admin/maintenance/summary');
+            } finally { this.loadingMaint = false; }
+        },
+        openMaintain(row) {
+            this.maintainDevice = row;
+            this.maintainForm = { maintainDate: new Date().toISOString().slice(0, 10), operatorName: '', content: '' };
+            this.maintainVisible = true;
+        },
+        async doMaintain() {
+            if (!this.maintainForm.maintainDate) { ElementPlus.ElMessage.warning('请选择维保日期'); return; }
+            await reqPost('/api/admin/devices/' + this.maintainDevice.id + '/maintain', this.maintainForm);
+            ElementPlus.ElMessage.success('维保登记成功，下次应维保日期已自动顺延');
+            this.maintainVisible = false;
+            this.loadMaintenance();
+        },
+
+        // ===== 操作审计 =====
+        async loadAudit() {
+            this.loadingAudit = true;
+            try {
+                const p = await reqGet('/api/admin/audit-logs', {
+                    keyword: this.auditKeyword || undefined,
+                    action: this.auditAction || undefined,
+                    orderNo: this.auditOrderNo || undefined,
+                    page: this.auditPage, size: this.auditSize
+                });
+                this.auditLogs = p.records;
+                this.auditTotal = p.total;
+            } finally { this.loadingAudit = false; }
+        },
+        actionTag(action) {
+            if (['CREATE','DISPATCH','SMART_DISPATCH','TRANSFER','CLAIM'].includes(action)) return 'primary';
+            if (['ACCEPT','REPAIR_SUBMIT','RATE'].includes(action)) return 'success';
+            if (['REJECT','CANCEL','FORCE_CANCEL','ACCEPT_FAIL','OVERDUE'].includes(action)) return 'danger';
+            return 'warning';
+        },
+
+        async onTabChange(t) {
+            if (t === 'dash') this.loadDash();
+            if (t === 'orders') this.loadOrders();
+            if (t === 'devices') this.loadDevices();
+            if (t === 'users') this.loadUsers();
+            if (t === 'overdue') this.loadOverdue();
+            if (t === 'notify') this.loadNotifications();
+            if (t === 'maintenance') this.loadMaintenance();
+            if (t === 'audit') { if (!Object.keys(this.auditActions).length) this.auditActions = await reqGet('/api/admin/audit-actions'); this.loadAudit(); }
+        }
+    },
+    mounted() {
+        this.loadDash();
+        this.loadUsers(); // 预加载，供通知记录显示推送对象
+    }
+});
+</script>
+</body>
+</html>
