@@ -3,7 +3,6 @@ package edu.gzit.campusbooklab.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.gzit.campusbooklab.entity.Device;
-import edu.gzit.campusbooklab.entity.RepairOrder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;

@@ -2,7 +2,6 @@ package edu.gzit.campusbooklab.security;
 
 import edu.gzit.campusbooklab.entity.User;
 import org.springframework.security.core.authority.AuthorityUtils;
-import org.springframework.security.core.userdetails.UserDetailsService;
 
 /**
  * 登录用户主体：在 Spring Security 的 UserDetails 基础上扩展业务字段，
